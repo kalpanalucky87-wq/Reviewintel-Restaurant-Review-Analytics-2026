@@ -11,6 +11,8 @@ settings = get_settings()
 
 def _normalize_pg_url(url: str) -> str:
     """Use installed psycopg v3 driver even if URL specifies postgresql:// or psycopg2."""
+    if url.startswith("postgres://"):
+        return re.sub(r"^postgres://", "postgresql+psycopg://", url, count=1)
     if url.startswith("postgresql+psycopg2://"):
         return re.sub(r"^postgresql\+psycopg2://", "postgresql+psycopg://", url, count=1)
     if url.startswith("postgresql://"):

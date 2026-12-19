@@ -6,6 +6,8 @@
  * Security: Never expose passwords, API keys, tokens, or internal server details.
  */
 
+import { API_BASE } from '../api/client';
+
 export const LOGIN_HELP_QUESTIONS = [
   {
     id: 'backend_down',
@@ -43,7 +45,7 @@ export async function checkBackendHealth(timeoutMs = 3500) {
   const timer = setTimeout(() => controller.abort(), timeoutMs);
 
   try {
-    const response = await fetch('/api/health', {
+    const response = await fetch(`${API_BASE}/api/health`, {
       method: 'GET',
       cache: 'no-store',
       signal: controller.signal,

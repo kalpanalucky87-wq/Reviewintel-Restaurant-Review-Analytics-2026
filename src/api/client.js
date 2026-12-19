@@ -1,3 +1,5 @@
+export const API_BASE = (import.meta.env.VITE_API_URL || '').replace(/\/+$/, '');
+
 const TOKEN_KEY = 'reviewintel_access_token';
 const USER_KEY = 'reviewintel_cached_user';
 
@@ -66,9 +68,11 @@ async function request(path, options = {}) {
       }, timeoutMs)
     : null;
 
+  const url = path.startsWith('/') ? `${API_BASE}${path}` : path;
+
   let response;
   try {
-    response = await fetch(path, {
+    response = await fetch(url, {
       ...options,
       headers,
       signal: controller ? controller.signal : options.signal,
@@ -444,7 +448,7 @@ export async function fetchReportDetailApi(reportId) {
 
 export async function downloadReportFileApi(reportId, format = 'pdf') {
   const ext = format === 'excel' ? 'xlsx' : 'pdf';
-  const endpoint = `/api/reports/${reportId}/export/${format}`;
+  const endpoint = `${API_BASE}/api/reports/${reportId}/export/${format}`;
   const token = getStoredToken();
   const res = await fetch(endpoint, {
     headers: token ? { Authorization: `Bearer ${token}` } : {},

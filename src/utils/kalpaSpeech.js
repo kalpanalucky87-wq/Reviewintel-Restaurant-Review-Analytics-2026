@@ -1,3 +1,5 @@
+import { API_BASE } from '../api/client';
+
 const MUTE_STORAGE_KEY = 'kalpa_muted';
 const VOICE_STORAGE_KEY = 'kalpa_voice_name';
 const LANG_STORAGE_KEY = 'kalpa_lang';
@@ -163,7 +165,7 @@ export function stopKalpaSpeech() {
 
 async function playBackendTts(text, lang = 'kn', onBlocked, onUnavailable) {
   try {
-    const res = await fetch('/api/assistant/tts', {
+    const res = await fetch(`${API_BASE}/api/assistant/tts`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ text: text.slice(0, 500), lang }),
