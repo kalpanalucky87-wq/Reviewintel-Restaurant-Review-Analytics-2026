@@ -1,0 +1,455 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Main Analytics Dashboard — ReviewIntel</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'teal-accent': '#0D9488',
+        'teal-surface': '#CCFBF1',
+        'on-teal-surface': '#115E59',
+        'violet-accent': '#7C3AED',
+        'violet-surface': '#EDE9FE',
+        'on-violet-surface': '#5B21B6',
+        'positive': '#047857',
+        'on-positive': '#FFFFFF',
+        'positive-container': '#ECFDF5',
+        'on-positive-container': '#065F46',
+        'negative': '#B91C1C',
+        'on-negative': '#FFFFFF',
+        'negative-container': '#FEF2F2',
+        'on-negative-container': '#991B1B',
+        'neutral-sentiment': '#B45309',
+        'on-neutral-sentiment': '#FFFFFF',
+        'neutral-sentiment-container': '#FFFBEB',
+        'on-neutral-sentiment-container': '#92400E',
+        'light-primary': '#0F1E36',
+        'light-on-primary': '#FFFFFF',
+        'light-primary-container': '#223149',
+        'light-on-primary-container': '#D7E3FF',
+        'light-secondary': '#006A61',
+        'light-on-secondary': '#FFFFFF',
+        'light-secondary-container': '#86F2E4',
+        'light-on-secondary-container': '#005049',
+        'light-tertiary': '#5A00C6',
+        'light-on-tertiary': '#FFFFFF',
+        'light-tertiary-container': '#EADDFF',
+        'light-on-tertiary-container': '#3F008E',
+        'light-error': '#BA1A1A',
+        'light-on-error': '#FFFFFF',
+        'light-error-container': '#FFDAD6',
+        'light-on-error-container': '#93000A',
+        'light-background': '#F5F6FA',
+        'light-on-background': '#1B1B1D',
+        'light-surface': '#F5F6FA',
+        'light-surface-dim': '#DBD9DC',
+        'light-surface-bright': '#FFFFFF',
+        'light-surface-container-lowest': '#FFFFFF',
+        'light-surface-container-low': '#F8F9FC',
+        'light-surface-container': '#EFEDF0',
+        'light-surface-container-high': '#EAE7EA',
+        'light-surface-container-highest': '#E4E2E4',
+        'light-on-surface': '#1B1B1D',
+        'light-surface-variant': '#E1E2EA',
+        'light-on-surface-variant': '#44474D',
+        'light-outline': '#75777E',
+        'light-outline-variant': '#E2E5EE',
+        'light-inverse-surface': '#303032',
+        'light-inverse-on-surface': '#F2F0F2',
+        'light-inverse-primary': '#B8C7E6',
+        'dark-primary': '#B8C7E6',
+        'dark-on-primary': '#0F1E36',
+        'dark-primary-container': '#223149',
+        'dark-on-primary-container': '#D7E3FF',
+        'dark-secondary': '#6BD8CB',
+        'dark-on-secondary': '#003732',
+        'dark-secondary-container': '#005049',
+        'dark-on-secondary-container': '#B3FFF3',
+        'dark-tertiary': '#D2BBFF',
+        'dark-on-tertiary': '#3F008E',
+        'dark-tertiary-container': '#280060',
+        'dark-on-tertiary-container': '#EADDFF',
+        'dark-error': '#FFB4AB',
+        'dark-on-error': '#690005',
+        'dark-error-container': '#93000A',
+        'dark-on-error-container': '#FFDAD6',
+        'dark-background': '#0B111E',
+        'dark-on-background': '#E4E2E4',
+        'dark-surface': '#0B111E',
+        'dark-surface-dim': '#0B111E',
+        'dark-surface-bright': '#1E293B',
+        'dark-surface-container-lowest': '#080D17',
+        'dark-surface-container-low': '#11192B',
+        'dark-surface-container': '#162036',
+        'dark-surface-container-high': '#1E2A44',
+        'dark-surface-container-highest': '#273554',
+        'dark-on-surface': '#E4E2E4',
+        'dark-surface-variant': '#44474D',
+        'dark-on-surface-variant': '#C5C6CE',
+        'dark-outline': '#8F9098',
+        'dark-outline-variant': '#273554',
+        'dark-inverse-surface': '#E4E2E4',
+        'dark-inverse-on-surface': '#303032',
+        'dark-inverse-primary': '#515F7A',
+      },
+      borderRadius: {
+        'sm': '4px',
+        'DEFAULT': '8px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '20px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '16px',
+        'gutter-lg': '24px',
+        'gutter-xl': '32px',
+        'section': '32px',
+        'page-margin': '24px',
+      },
+      fontFamily: {
+        'display': ['"Red Hat Display"', 'sans-serif'],
+        'headline': ['"Red Hat Display"', 'sans-serif'],
+        'title': ['"Commissioner"', 'sans-serif'],
+        'body': ['"Commissioner"', 'sans-serif'],
+        'label': ['"Commissioner"', 'sans-serif'],
+        'mono': ['"Reddit Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['36px', { lineHeight: '44px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'display-lg-mobile': ['28px', { lineHeight: '36px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-lg': ['24px', { lineHeight: '32px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-md': ['20px', { lineHeight: '28px', letterSpacing: '-0.1px', fontWeight: '600' }],
+        'title-lg': ['16px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-lg': ['15px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.1px', fontWeight: '400' }],
+        'label-lg': ['13px', { lineHeight: '18px', letterSpacing: '0.1px', fontWeight: '600' }],
+        'label-sm': ['11px', { lineHeight: '16px', letterSpacing: '0.3px', fontWeight: '600' }],
+        'mono-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '120ms',
+        'surface-enter': '200ms',
+        'surface-exit': '150ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@500;600;700&amp;family=Commissioner:wght@400;500;600&amp;family=Reddit+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>.material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; }</style>
+</head>
+<body class="bg-light-background text-light-on-background font-body">
+  <div class="min-h-[1024px] flex bg-light-background" data-stitch-vh="min-h-[1024px]===min-h-screen">
+    <!-- Persistent Left Sidebar -->
+    <aside class="hidden lg:flex lg:w-64 lg:flex-col lg:shrink-0 bg-light-primary text-light-on-primary min-h-[1024px] justify-between p-4" data-stitch-vh="min-h-[1024px]===min-h-screen">
+      <div class="flex flex-col gap-6">
+        <div class="flex items-center gap-3 px-2 pt-1">
+          <div class="w-9 h-9 rounded bg-teal-accent flex items-center justify-center text-light-on-primary shrink-0">
+            <span class="material-symbols-outlined text-[20px]" aria-hidden="true">analytics</span>
+          </div>
+          <div>
+            <span class="font-headline text-title-lg text-light-on-primary block" data-design-text-token="title-lg">ReviewIntel</span>
+            <span class="font-body text-body-sm text-light-on-primary-container" data-design-text-token="body-sm">AI Analytics</span>
+          </div>
+        </div>
+
+        <nav aria-label="Primary Navigation" class="flex flex-col gap-1">
+          <a href="#dashboard" aria-current="page" class="flex items-center gap-3 px-3 py-2.5 rounded bg-light-primary-container text-light-on-primary font-label text-label-lg">
+            <span class="material-symbols-outlined text-[20px] text-teal-accent" aria-hidden="true">dashboard</span>
+            <span data-design-text-token="label-lg">Dashboard</span>
+          </a>
+          <a href="#explorer" class="flex items-center gap-3 px-3 py-2.5 rounded text-light-on-primary-container hover:bg-light-primary-container hover:text-light-on-primary font-label text-label-lg transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-[20px]" aria-hidden="true">rate_review</span>
+            <span data-design-text-token="label-lg">Review Explorer</span>
+          </a>
+          <a href="#sentiment" class="flex items-center gap-3 px-3 py-2.5 rounded text-light-on-primary-container hover:bg-light-primary-container hover:text-light-on-primary font-label text-label-lg transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-[20px]" aria-hidden="true">donut_large</span>
+            <span data-design-text-token="label-lg">Sentiment Analysis</span>
+          </a>
+          <a href="#assistant" class="flex items-center gap-3 px-3 py-2.5 rounded text-light-on-primary-container hover:bg-light-primary-container hover:text-light-on-primary font-label text-label-lg transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-[20px]" aria-hidden="true">auto_awesome</span>
+            <span data-design-text-token="label-lg">AI Assistant</span>
+          </a>
+          <a href="#trends" class="flex items-center gap-3 px-3 py-2.5 rounded text-light-on-primary-container hover:bg-light-primary-container hover:text-light-on-primary font-label text-label-lg transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-[20px]" aria-hidden="true">trending_up</span>
+            <span data-design-text-token="label-lg">Satisfaction Trends</span>
+          </a>
+          <a href="#competitors" class="flex items-center gap-3 px-3 py-2.5 rounded text-light-on-primary-container hover:bg-light-primary-container hover:text-light-on-primary font-label text-label-lg transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-[20px]" aria-hidden="true">compare_arrows</span>
+            <span data-design-text-token="label-lg">Competitors</span>
+          </a>
+          <a href="#recommendations" class="flex items-center gap-3 px-3 py-2.5 rounded text-light-on-primary-container hover:bg-light-primary-container hover:text-light-on-primary font-label text-label-lg transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-[20px]" aria-hidden="true">lightbulb</span>
+            <span data-design-text-token="label-lg">AI Recommendations</span>
+          </a>
+          <a href="#quality" class="flex items-center gap-3 px-3 py-2.5 rounded text-light-on-primary-container hover:bg-light-primary-container hover:text-light-on-primary font-label text-label-lg transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-[20px]" aria-hidden="true">verified_user</span>
+            <span data-design-text-token="label-lg">Review Quality</span>
+          </a>
+          <a href="#settings" class="flex items-center gap-3 px-3 py-2.5 rounded text-light-on-primary-container hover:bg-light-primary-container hover:text-light-on-primary font-label text-label-lg transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-[20px]" aria-hidden="true">settings</span>
+            <span data-design-text-token="label-lg">Settings &amp; Profile</span>
+          </a>
+        </nav>
+      </div>
+
+      <div class="p-3 rounded bg-light-primary-container flex items-center gap-3">
+        <div class="w-9 h-9 rounded-full bg-light-secondary text-light-on-secondary flex items-center justify-center font-label text-label-lg shrink-0">
+          <span data-design-text-token="label-lg">EV</span>
+        </div>
+        <div class="min-w-0">
+          <span class="font-title text-title-md text-light-on-primary block truncate" data-design-text-token="title-md">Elena Vance</span>
+          <span class="font-body text-body-sm text-light-on-primary-container block truncate" data-design-text-token="body-sm">Harbor &amp; Hearth Bistro</span>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Workspace -->
+    <div class="flex-1 flex flex-col min-w-0">
+      <header class="h-16 bg-light-surface-container-lowest border-b border-light-outline-variant px-6 flex items-center justify-between gap-4">
+        <div class="flex items-center gap-3">
+          <button type="button" aria-label="Open navigation" class="lg:hidden inline-flex items-center justify-center w-9 h-9 rounded border border-light-outline-variant text-light-on-surface">
+            <span class="material-symbols-outlined text-[20px]">menu</span>
+          </button>
+          <h1 class="font-headline text-headline-md text-light-on-surface" data-design-text-token="headline-md">Main Analytics Dashboard</h1>
+        </div>
+        <div class="flex items-center gap-3 shrink-0">
+          <span class="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-light-surface-container-low border border-light-outline-variant font-mono text-mono-sm text-light-on-surface-variant" data-design-text-token="mono-sm">
+            Synthetic Demo Dataset
+          </span>
+          <div class="hidden md:flex items-center gap-2 px-3 py-1.5 rounded bg-light-surface-container-low border border-light-outline-variant font-label text-label-lg text-light-on-surface">
+            <span class="material-symbols-outlined text-[18px] text-light-secondary" aria-hidden="true">storefront</span>
+            <span data-design-text-token="label-lg">Harbor &amp; Hearth</span>
+          </div>
+          <button data-component-id="button-with-icon" data-component-type="button" data-component-variant="with-icon" type="button" class="inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded bg-violet-accent text-light-on-primary font-label text-label-lg whitespace-nowrap shrink-0 hover:opacity-90 transition-opacity duration-state-change">
+            <span class="material-symbols-outlined text-[18px]" aria-hidden="true">auto_awesome</span>
+            <span data-design-text-token="label-lg">Ask AI</span>
+          </button>
+        </div>
+      </header>
+
+      <main class="flex-1 p-6 lg:p-8 max-w-[1440px] w-full mx-auto flex flex-col gap-6">
+        <!-- KPI Row -->
+        <section aria-label="Key Performance Metrics" class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 items-stretch">
+          <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-5 flex flex-col justify-between gap-2 h-full">
+            <header class="flex items-center justify-between gap-2">
+              <span class="font-title text-title-md text-light-on-surface-variant" data-design-text-token="title-md">Total Reviews</span>
+              <span class="material-symbols-outlined text-[20px] text-teal-accent" aria-hidden="true">forum</span>
+            </header>
+            <div class="flex items-baseline gap-3">
+              <span class="font-headline text-display-lg text-light-on-surface tabular-nums" data-design-text-token="display-lg">1,284</span>
+              <span class="inline-flex items-center px-2 py-0.5 rounded-full bg-positive-container text-on-positive-container font-label text-label-sm tabular-nums" data-design-text-token="label-sm">+14% vs Q3</span>
+            </div>
+          </article>
+
+          <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-5 flex flex-col justify-between gap-2 h-full">
+            <header class="flex items-center justify-between gap-2">
+              <span class="font-title text-title-md text-light-on-surface-variant" data-design-text-token="title-md">Average Rating</span>
+              <span class="material-symbols-outlined text-[20px] text-neutral-sentiment" aria-hidden="true">star</span>
+            </header>
+            <div class="flex items-baseline gap-3">
+              <span class="font-headline text-display-lg text-light-on-surface tabular-nums" data-design-text-token="display-lg">4.4</span>
+              <span class="font-body text-body-sm text-light-on-surface-variant tabular-nums" data-design-text-token="body-sm">out of 5.0</span>
+            </div>
+          </article>
+
+          <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-5 flex flex-col justify-between gap-2 h-full">
+            <header class="flex items-center justify-between gap-2">
+              <span class="font-title text-title-md text-light-on-surface-variant" data-design-text-token="title-md">Positive Sentiment</span>
+              <span class="material-symbols-outlined text-[20px] text-positive" aria-hidden="true">thumb_up</span>
+            </header>
+            <div class="flex items-baseline gap-3">
+              <span class="font-headline text-display-lg text-positive tabular-nums" data-design-text-token="display-lg">74%</span>
+              <span class="font-body text-body-sm text-light-on-surface-variant tabular-nums" data-design-text-token="body-sm">950 reviews</span>
+            </div>
+          </article>
+
+          <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-5 flex flex-col justify-between gap-2 h-full">
+            <header class="flex items-center justify-between gap-2">
+              <span class="font-title text-title-md text-light-on-surface-variant" data-design-text-token="title-md">Negative / Neutral</span>
+              <span class="material-symbols-outlined text-[20px] text-negative" aria-hidden="true">warning</span>
+            </header>
+            <div class="flex items-baseline gap-3">
+              <span class="font-headline text-display-lg text-negative tabular-nums" data-design-text-token="display-lg">16%</span>
+              <span class="inline-flex items-center px-2 py-0.5 rounded-full bg-neutral-sentiment-container text-on-neutral-sentiment-container font-label text-label-sm tabular-nums" data-design-text-token="label-sm">10% neutral</span>
+            </div>
+          </article>
+        </section>
+
+        <!-- Satisfaction Trend + Aspect Highlights -->
+        <section class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          <!-- Monthly Satisfaction Trend Chart -->
+          <article class="lg:col-span-7 bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-6 flex flex-col gap-4">
+            <header class="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 class="font-headline text-title-lg text-light-on-surface" data-design-text-token="title-lg">Customer Satisfaction Trend</h2>
+                <p class="font-body text-body-sm text-light-on-surface-variant" data-design-text-token="body-sm">Monthly positive vs negative share (Jun – Nov 2026)</p>
+              </div>
+              <div class="flex items-center gap-4">
+                <span class="inline-flex items-center gap-1.5 font-label text-label-sm text-light-on-surface-variant" data-design-text-token="label-sm">
+                  <span class="w-2.5 h-2.5 rounded-full bg-positive"></span>Positive
+                </span>
+                <span class="inline-flex items-center gap-1.5 font-label text-label-sm text-light-on-surface-variant" data-design-text-token="label-sm">
+                  <span class="w-2.5 h-2.5 rounded-full bg-negative"></span>Negative
+                </span>
+              </div>
+            </header>
+            <div class="w-full pt-2">
+              <svg viewBox="0 0 640 220" class="w-full h-52 overflow-visible" role="img" aria-label="Monthly sentiment trend chart from June to November 2026">
+                <!-- Gridlines -->
+                <line x1="40" y1="20" x2="620" y2="20" stroke="#E2E5EE" stroke-dasharray="3 3"></line>
+                <line x1="40" y1="70" x2="620" y2="70" stroke="#E2E5EE" stroke-dasharray="3 3"></line>
+                <line x1="40" y1="120" x2="620" y2="120" stroke="#E2E5EE" stroke-dasharray="3 3"></line>
+                <line x1="40" y1="170" x2="620" y2="170" stroke="#E2E5EE"></line>
+                <!-- Y labels -->
+                <text x="8" y="24" fill="#75777E" font-size="11" font-family="Commissioner">100%</text>
+                <text x="14" y="74" fill="#75777E" font-size="11" font-family="Commissioner">75%</text>
+                <text x="14" y="124" fill="#75777E" font-size="11" font-family="Commissioner">50%</text>
+                <text x="14" y="174" fill="#75777E" font-size="11" font-family="Commissioner">25%</text>
+                <!-- Positive line -->
+                <polyline fill="none" stroke="#047857" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" points="65,78 175,72 285,66 395,74 505,62 605,54"></polyline>
+                <!-- Negative line -->
+                <polyline fill="none" stroke="#B91C1C" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" points="65,152 175,156 285,148 395,142 505,150 605,154"></polyline>
+                <!-- Points -->
+                <circle cx="65" cy="78" r="4" fill="#047857"></circle>
+                <circle cx="175" cy="72" r="4" fill="#047857"></circle>
+                <circle cx="285" cy="66" r="4" fill="#047857"></circle>
+                <circle cx="395" cy="74" r="4" fill="#047857"></circle>
+                <circle cx="505" cy="62" r="4" fill="#047857"></circle>
+                <circle cx="605" cy="54" r="4" fill="#047857"></circle>
+                <!-- X labels -->
+                <text x="54" y="198" fill="#44474D" font-size="12" font-family="Commissioner">Jun</text>
+                <text x="165" y="198" fill="#44474D" font-size="12" font-family="Commissioner">Jul</text>
+                <text x="274" y="198" fill="#44474D" font-size="12" font-family="Commissioner">Aug</text>
+                <text x="385" y="198" fill="#44474D" font-size="12" font-family="Commissioner">Sep</text>
+                <text x="495" y="198" fill="#44474D" font-size="12" font-family="Commissioner">Oct</text>
+                <text x="594" y="198" fill="#44474D" font-size="12" font-family="Commissioner">Nov</text>
+              </svg>
+            </div>
+          </article>
+
+          <!-- Appreciated vs Complained Aspects -->
+          <div class="lg:col-span-5 flex flex-col gap-4">
+            <article class="bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-5 flex flex-col gap-3">
+              <div class="flex items-center justify-between">
+                <h2 class="font-headline text-title-lg text-light-on-surface" data-design-text-token="title-lg">Most Appreciated Aspects</h2>
+                <span class="inline-flex items-center px-2 py-0.5 rounded-full bg-positive-container text-on-positive-container font-label text-label-sm" data-design-text-token="label-sm">Top Strengths</span>
+              </div>
+              <div class="flex flex-col gap-2.5">
+                <div class="flex items-center justify-between gap-3">
+                  <span class="font-body text-body-md text-light-on-surface" data-design-text-token="body-md">Food Quality &amp; Taste</span>
+                  <span class="font-label text-label-lg text-positive tabular-nums" data-design-text-token="label-lg">88% positive (318)</span>
+                </div>
+                <div class="w-full h-2 rounded-full bg-light-surface-container">
+                  <div class="h-2 rounded-full bg-positive w-[88%]"></div>
+                </div>
+                <div class="flex items-center justify-between gap-3 pt-1">
+                  <span class="font-body text-body-md text-light-on-surface" data-design-text-token="body-md">Ambience &amp; Cleanliness</span>
+                  <span class="font-label text-label-lg text-positive tabular-nums" data-design-text-token="label-lg">84% positive (204)</span>
+                </div>
+                <div class="w-full h-2 rounded-full bg-light-surface-container">
+                  <div class="h-2 rounded-full bg-positive w-[84%]"></div>
+                </div>
+              </div>
+            </article>
+
+            <article class="bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-5 flex flex-col gap-3">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <h2 class="font-headline text-title-lg text-light-on-surface" data-design-text-token="title-lg">Most Complained-About Aspects</h2>
+                <span class="inline-flex items-center px-2 py-0.5 rounded-full bg-negative-container text-on-negative-container font-label text-label-sm whitespace-nowrap" data-design-text-token="label-sm">Needs Attention</span>
+              </div>
+              <div class="flex flex-col gap-2.5">
+                <div class="flex items-center justify-between gap-3">
+                  <span class="font-body text-body-md text-light-on-surface" data-design-text-token="body-md">Waiting Time (Fri/Sat)</span>
+                  <span class="font-label text-label-lg text-negative tabular-nums" data-design-text-token="label-lg">41% negative (96)</span>
+                </div>
+                <div class="w-full h-2 rounded-full bg-light-surface-container">
+                  <div class="h-2 rounded-full bg-negative w-[41%]"></div>
+                </div>
+                <div class="flex items-center justify-between gap-3 pt-1">
+                  <span class="font-body text-body-md text-light-on-surface" data-design-text-token="body-md">Delivery Packaging</span>
+                  <span class="font-label text-label-lg text-negative tabular-nums" data-design-text-token="label-lg">29% negative (64)</span>
+                </div>
+                <div class="w-full h-2 rounded-full bg-light-surface-container">
+                  <div class="h-2 rounded-full bg-negative w-[29%]"></div>
+                </div>
+              </div>
+            </article>
+          </div>
+        </section>
+
+        <!-- Recent Customer Feedback -->
+        <section class="bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-6 flex flex-col gap-4">
+          <header class="flex items-center justify-between gap-4">
+            <div>
+              <h2 class="font-headline text-title-lg text-light-on-surface" data-design-text-token="title-lg">Recent Customer Feedback</h2>
+              <p class="font-body text-body-sm text-light-on-surface-variant" data-design-text-token="body-sm">Latest ingested reviews with automated sentiment and aspect tags</p>
+            </div>
+            <a href="#explorer" class="font-label text-label-lg text-light-secondary hover:underline whitespace-nowrap" data-design-text-token="label-lg">View all 1,284</a>
+          </header>
+
+          <div data-component-id="table-standard" data-component-type="table" data-component-variant="standard" class="w-full overflow-x-auto bg-light-surface-container-lowest border border-light-outline-variant rounded-md">
+            <table class="w-full text-left border-collapse">
+              <thead>
+                <tr class="border-b border-light-outline-variant bg-light-surface-container-low">
+                  <th scope="col" class="px-4 py-3 font-label text-label-sm uppercase tracking-wider text-light-on-surface-variant"><span data-design-text-token="label-sm">Review Excerpt</span></th>
+                  <th scope="col" class="px-4 py-3 font-label text-label-sm uppercase tracking-wider text-light-on-surface-variant"><span data-design-text-token="label-sm">Rating</span></th>
+                  <th scope="col" class="px-4 py-3 font-label text-label-sm uppercase tracking-wider text-light-on-surface-variant"><span data-design-text-token="label-sm">Sentiment</span></th>
+                  <th scope="col" class="px-4 py-3 font-label text-label-sm uppercase tracking-wider text-light-on-surface-variant"><span data-design-text-token="label-sm">Aspects</span></th>
+                  <th scope="col" class="px-4 py-3 font-label text-label-sm uppercase tracking-wider text-light-on-surface-variant"><span data-design-text-token="label-sm">Date</span></th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-light-outline-variant">
+                <tr>
+                  <td class="px-4 py-3.5 font-body text-body-md text-light-on-surface max-w-md"><span data-design-text-token="body-md">Wood-fired sea bass was outstanding and our server Maya checked on us without hovering.</span></td>
+                  <td class="px-4 py-3.5 font-title text-title-md text-light-on-surface tabular-nums"><span data-design-text-token="title-md">5.0</span></td>
+                  <td class="px-4 py-3.5"><span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-positive-container text-on-positive-container font-label text-label-sm" data-design-text-token="label-sm">Positive</span></td>
+                  <td class="px-4 py-3.5 font-body text-body-sm text-light-on-surface-variant"><span data-design-text-token="body-sm">Food Quality, Staff</span></td>
+                  <td class="px-4 py-3.5 font-mono text-mono-sm text-light-on-surface-variant tabular-nums"><span data-design-text-token="mono-sm">2026-11-30</span></td>
+                </tr>
+                <tr>
+                  <td class="px-4 py-3.5 font-body text-body-md text-light-on-surface max-w-md"><span data-design-text-token="body-md">Waited 38 minutes past our 7:30 PM reservation; pasta arrived lukewarm.</span></td>
+                  <td class="px-4 py-3.5 font-title text-title-md text-light-on-surface tabular-nums"><span data-design-text-token="title-md">2.0</span></td>
+                  <td class="px-4 py-3.5"><span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-negative-container text-on-negative-container font-label text-label-sm" data-design-text-token="label-sm">Negative</span></td>
+                  <td class="px-4 py-3.5 font-body text-body-sm text-light-on-surface-variant"><span data-design-text-token="body-sm">Waiting Time, Taste</span></td>
+                  <td class="px-4 py-3.5 font-mono text-mono-sm text-light-on-surface-variant tabular-nums"><span data-design-text-token="mono-sm">2026-11-29</span></td>
+                </tr>
+                <tr>
+                  <td class="px-4 py-3.5 font-body text-body-md text-light-on-surface max-w-md"><span data-design-text-token="body-md">Lovely patio lighting and spotless restrooms, though cocktails feel slightly pricey.</span></td>
+                  <td class="px-4 py-3.5 font-title text-title-md text-light-on-surface tabular-nums"><span data-design-text-token="title-md">3.5</span></td>
+                  <td class="px-4 py-3.5"><span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-neutral-sentiment-container text-on-neutral-sentiment-container font-label text-label-sm" data-design-text-token="label-sm">Neutral</span></td>
+                  <td class="px-4 py-3.5 font-body text-body-sm text-light-on-surface-variant"><span data-design-text-token="body-sm">Ambience, Cleanliness, Price</span></td>
+                  <td class="px-4 py-3.5 font-mono text-mono-sm text-light-on-surface-variant tabular-nums"><span data-design-text-token="mono-sm">2026-11-28</span></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+
+</body></html>

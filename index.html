@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>ReviewIntel — Restaurant Review Intelligence Platform</title>
+    <script>
+      (function () {
+        try {
+          var valid = {
+            'plum-gold': 1,
+            'ocean-teal': 1,
+            'emerald-noir': 1,
+            'ember-spice': 1,
+            'arctic-glass': 1
+          };
+          var savedId = localStorage.getItem('reviewintel_theme_id');
+          var legacyMode = localStorage.getItem('reviewintel_theme');
+          var themeId = (savedId && valid[savedId])
+            ? savedId
+            : (legacyMode === 'light' ? 'arctic-glass' : 'plum-gold');
+          var isDark = themeId !== 'arctic-glass';
+          document.documentElement.setAttribute('data-theme', themeId);
+          document.documentElement.classList.toggle('dark', isDark);
+          document.documentElement.style.colorScheme = isDark ? 'dark' : 'light';
+        } catch (e) {
+          document.documentElement.setAttribute('data-theme', 'plum-gold');
+          document.documentElement.classList.add('dark');
+          document.documentElement.style.colorScheme = 'dark';
+        }
+      })();
+    </script>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+Kannada:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=block"
+      rel="stylesheet"
+    />
+  </head>
+  <body class="bg-[var(--bg-page)] text-[var(--text-primary)] font-body antialiased">
+    <div id="root"></div>
+    <script type="module" src="/src/main.jsx"></script>
+  </body>
+</html>

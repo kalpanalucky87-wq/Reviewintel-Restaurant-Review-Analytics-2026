@@ -1,0 +1,33 @@
+# Node / Vite
+node_modules/
+dist/
+.vite/
+*.log
+
+# Python / FastAPI
+venv/
+.venv/
+backend/venv/
+backend/.venv/
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+
+# Environment secrets & credentials
+.env
+.env.*
+!.env.example
+backend/.env
+backend/.env.*
+!backend/.env.example
+*.pem
+*.key
+*.p12
+*secret*
+*credentials*
+*.db
+*.sqlite3
+
+# Oversized raw dataset (>100 MB GitHub file size limit)
+data/zomato (1).csv
