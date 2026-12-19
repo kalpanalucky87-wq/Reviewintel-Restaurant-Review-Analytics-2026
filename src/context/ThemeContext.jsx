@@ -1,5 +1,7 @@
-import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { Icon } from '../components/Icon';
+import { wipe } from '../ui/wipe';
 
 const THEME_MODE_KEY = 'reviewintel_theme';
 const THEME_ID_KEY = 'reviewintel_theme_id';
@@ -98,7 +100,7 @@ export function ThemeProvider({ children }) {
   const activeMeta = THEMES.find((t) => t.id === effectiveId) || THEMES[0];
   const theme = activeMeta.isDark ? 'dark' : 'light';
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     applyThemeToDom(effectiveId);
   }, [effectiveId]);
 
@@ -171,10 +173,18 @@ export function ThemeToggle({ className = '' }) {
   const { theme, toggleTheme } = useTheme();
   const isDark = theme === 'dark';
 
+  const handleToggle = (e) => {
+    wipe(e.currentTarget, () => {
+      flushSync(() => {
+        toggleTheme();
+      });
+    });
+  };
+
   return (
     <button
       type="button"
-      onClick={toggleTheme}
+      onClick={handleToggle}
       aria-label={isDark ? 'Switch to light mode (Arctic Glass)' : 'Switch to dark mode'}
       title={isDark ? 'Switch to light mode (Arctic Glass)' : 'Switch to dark mode'}
       className={`inline-flex items-center justify-center w-9 h-9 rounded-full bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--text-primary)] hover:bg-[var(--accent-tint)] hover:text-[var(--accent-primary)] hover:border-[var(--accent-border)] transition-colors ${className}`}
