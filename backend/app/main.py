@@ -6,7 +6,7 @@ from pathlib import Path
 
 from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from sqlalchemy import func, select, text
+from sqlalchemy import func, inspect, select, text
 from sqlalchemy.orm import Session
 
 from app.api.agentic import router as agentic_router
@@ -51,17 +51,41 @@ settings = get_settings()
 logger = logging.getLogger(__name__)
 
 
+def _ensure_is_sample_columns() -> None:
+    """Add is_sample column to existing databases created before the flag was added."""
+    inspector = inspect(engine)
+    with engine.begin() as conn:
+        for table_name in ("restaurants", "reviews"):
+            if not inspector.has_table(table_name):
+                continue
+            cols = {c["name"] for c in inspector.get_columns(table_name)}
+            if "is_sample" not in cols:
+                conn.execute(
+                    text(f"ALTER TABLE {table_name} ADD COLUMN is_sample BOOLEAN NOT NULL DEFAULT 0")
+                )
+
+
 def _run_startup_seed() -> None:
     backend_dir = str(Path(__file__).resolve().parents[1])
     if backend_dir not in sys.path:
         sys.path.insert(0, backend_dir)
+    from sample_seed import seed_sample_data
     from seed import seed_database
 
     Base.metadata.create_all(bind=engine)
+    _ensure_is_sample_columns()
     with SessionLocal() as db:
         existing_count = db.scalar(select(func.count(Restaurant.id))) or 0
         if existing_count == 0:
             seed_database(db)
+        sample_count = (
+            db.scalar(
+                select(func.count(Restaurant.id)).where(Restaurant.is_sample.is_(True))
+            )
+            or 0
+        )
+        if sample_count == 0:
+            seed_sample_data(db)
 
 
 @asynccontextmanager
