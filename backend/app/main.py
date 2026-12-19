@@ -69,7 +69,7 @@ def _run_startup_seed() -> None:
     backend_dir = str(Path(__file__).resolve().parents[1])
     if backend_dir not in sys.path:
         sys.path.insert(0, backend_dir)
-    from sample_seed import seed_sample_data
+    from sample_seed import ensure_classic_bangalore_restaurants, seed_sample_data
     from seed import seed_database
 
     Base.metadata.create_all(bind=engine)
@@ -86,6 +86,8 @@ def _run_startup_seed() -> None:
         )
         if sample_count == 0:
             seed_sample_data(db)
+        else:
+            ensure_classic_bangalore_restaurants(db)
 
 
 @asynccontextmanager

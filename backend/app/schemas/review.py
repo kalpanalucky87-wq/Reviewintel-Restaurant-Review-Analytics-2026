@@ -205,6 +205,12 @@ class RecommendationListOut(BaseModel):
     items: List[RecommendationOut]
 
 
+class CompetitorTrendPointOut(BaseModel):
+    month: str
+    avg_rating: float
+    count: int
+
+
 class CompetitorRowOut(BaseModel):
     restaurant_id: int
     name: str
@@ -215,6 +221,23 @@ class CompetitorRowOut(BaseModel):
     food_sentiment: int
     service_sentiment: int
     cleanliness: int
+    cuisine: str = "Multi-Cuisine"
+    price_for_two: int = 400
+    similarity_score: int = 100
+    positive_pct: int = 0
+    neutral_pct: int = 0
+    negative_pct: int = 0
+    top_liked: List[str] = Field(default_factory=list)
+    top_disliked: List[str] = Field(default_factory=list)
+    monthly_trend: List[CompetitorTrendPointOut] = Field(default_factory=list)
+
+
+class CompetitorSummaryOut(BaseModel):
+    restaurant_id: int
+    restaurant_name: str
+    leads: List[str]
+    lags: List[str]
+    recommendations: List[str]
 
 
 class QualityRecordOut(BaseModel):

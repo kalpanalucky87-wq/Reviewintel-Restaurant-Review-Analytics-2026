@@ -495,4 +495,123 @@ def seed_sample_data(db: Session) -> None:
         db.execute(insert(ReviewDishExtraction), dish_ext_batch[start : start + CHUNK])
 
     _seed_sample_module_extras(db, user.id, sample_restaurants, today, rng)
+    ensure_classic_bangalore_restaurants(db)
+    db.commit()
+
+
+CLASSIC_BANGALORE_RESTAURANTS = [
+    ("Udupi Upahar", "Udupi Upahar", "Banashankari", "South Indian", ["Masala Dosa", "Idli Vada", "Filter Coffee", "Kesari Bath"]),
+    ("MTR", "MTR", "Jayanagar", "South Indian", ["Rava Idli", "Masala Dosa", "Bisi Bele Bath", "Filter Coffee"]),
+    ("CTR", "CTR", "Malleshwaram", "South Indian", ["Benne Masala Dosa", "Mangalore Bajji", "Filter Coffee", "Kesari Bath"]),
+    ("Vidyarthi Bhavan", "Vidyarthi Bhavan", "Banashankari", "South Indian", ["Crispy Masala Dosa", "Idli Vada", "Khara Bath", "Filter Coffee"]),
+    ("Brahmin's Coffee Bar", "Brahmin's Coffee Bar", "Jayanagar", "South Indian", ["Idli Vada", "Khara Bath", "Kesari Bath", "Filter Coffee"]),
+    ("Veena Stores", "Veena Stores", "Malleshwaram", "South Indian", ["Idli Vada", "Khara Bath", "Shavige Bath", "Filter Coffee"]),
+]
+
+
+def ensure_classic_bangalore_restaurants(db: Session) -> None:
+    """Idempotently ensure classic Bangalore South Indian peers exist with rich reviews."""
+    rng = random.Random(20261220)
+    today = date.today()
+    now_utc = datetime.now(timezone.utc)
+
+    user = db.scalar(select(User).where(User.email == "elena@harborhearth.com"))
+    if not user:
+        user = User(
+            full_name="Restaurant Owner",
+            initials="RO",
+            email="elena@harborhearth.com",
+            hashed_password=hash_password("demo-password-2026"),
+            region="Bangalore, IN",
+        )
+        db.add(user)
+        db.flush()
+
+    next_rev_id = (db.scalar(select(func.max(Review.id))) or 0) + 1
+    review_batch: List[Dict[str, Any]] = []
+    rating_batch: List[Dict[str, Any]] = []
+    menu_rows: List[Dict[str, Any]] = []
+
+    for idx, (name, short_name, area, cuisine, dishes) in enumerate(CLASSIC_BANGALORE_RESTAURANTS):
+        existing = db.scalar(select(Restaurant).where(Restaurant.name.ilike(name)))
+        if existing:
+            continue
+        rid = 901 + idx
+        while db.scalar(select(Restaurant.id).where(Restaurant.id == rid)):
+            rid += 1
+        rest = Restaurant(
+            id=rid,
+            slug=f"zomato-sample-{rid}",
+            owner_id=user.id,
+            name=name,
+            short_name=short_name,
+            region=area,
+            is_sample=True,
+            created_at=now_utc,
+        )
+        db.add(rest)
+        db.flush()
+
+        for dish in dishes:
+            menu_rows.append(
+                {
+                    "restaurant_id": rid,
+                    "canonical_name": dish,
+                    "cuisine": cuisine,
+                    "source": "structured_menu",
+                    "is_hidden": False,
+                    "merged_into": None,
+                    "aliases": [dish.lower()],
+                    "created_at": now_utc,
+                    "updated_at": now_utc,
+                }
+            )
+
+        rev_count = rng.randint(120, 185)
+        for j in range(rev_count):
+            rev_id = next_rev_id
+            next_rev_id += 1
+            dish = dishes[j % len(dishes)]
+            sentiment, rating, aspects = _pick_sentiment_and_rating(rng)
+            if sentiment == "Positive":
+                tpl = rng.choice(POS_TEMPLATES)
+            elif sentiment == "Neutral":
+                tpl = rng.choice(NEU_TEMPLATES)
+            else:
+                tpl = rng.choice(NEG_TEMPLATES)
+            reviewer = rng.choice(INDIAN_REVIEWERS)
+            text = f"{tpl.format(dish=dish, area=area, cuisine=cuisine)} — {reviewer}"
+            rev_date = today - timedelta(days=rng.randint(0, 364))
+
+            review_batch.append(
+                {
+                    "id": rev_id,
+                    "review_code": f"CLS-{rid}-{j + 1:04d}",
+                    "restaurant_id": rid,
+                    "review_text": text,
+                    "sentiment": sentiment,
+                    "aspects": aspects,
+                    "quality_status": "Verified",
+                    "review_date": rev_date,
+                    "is_sample": True,
+                    "created_at": now_utc,
+                }
+            )
+            rating_batch.append(
+                {
+                    "review_id": rev_id,
+                    "overall_rating": rating,
+                    "food_score": rating if ("Food Quality" in aspects or "Taste" in aspects) else None,
+                    "service_score": rating if "Staff Behaviour" in aspects else None,
+                    "cleanliness_score": rating if "Cleanliness" in aspects else None,
+                    "wait_time_score": rating if "Waiting Time" in aspects else None,
+                }
+            )
+
+    if menu_rows:
+        db.execute(insert(MenuItem), menu_rows)
+    if review_batch:
+        db.execute(insert(Review), review_batch)
+    if rating_batch:
+        db.execute(insert(ReviewRating), rating_batch)
     db.commit()

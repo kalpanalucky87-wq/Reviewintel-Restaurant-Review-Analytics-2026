@@ -1,6 +1,9 @@
 from collections import Counter, defaultdict
+import csv
+from datetime import date, timedelta
+from pathlib import Path
 import re
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from rapidfuzz import fuzz
@@ -11,8 +14,11 @@ from app.api.deps import get_current_user
 from app.core.cache import api_cache
 from app.db.session import get_db
 from app.models import CustomerFeedback, Restaurant, Review, ReviewRating
+from app.models.menu import MenuItem
 from app.schemas.review import (
     CompetitorRowOut,
+    CompetitorSummaryOut,
+    CompetitorTrendPointOut,
     QualityRecordOut,
     QualitySummaryOut,
     RecommendationListOut,
@@ -152,36 +158,189 @@ def get_recommendations(
     )
 
 
-@router.get("/competitors", response_model=List[CompetitorRowOut])
-def get_competitors(
-    restaurant_id: Optional[int] = Query(default=None),
-    current_user: Dict[str, Any] = Depends(get_current_user),
-    db: Session = Depends(get_db),
-) -> List[CompetitorRowOut]:
-    """Compare the selected restaurant against real Zomato peers in the same area."""
-    del current_user
-    target = _resolve_zomato_restaurant(db, restaurant_id)
-    cache_key = ("competitors", str(db.get_bind().url), target.id)
-    cached = api_cache.get(cache_key)
-    if cached is not None:
-        return cached
-    area_prefix = target.region.split(",")[0].strip()
+_AREA_CLUSTERS: Dict[str, Tuple[str, ...]] = {
+    "banashankari": ("banashankari", "jayanagar", "jp nagar", "basavanagudi", "btm layout"),
+    "jayanagar": ("jayanagar", "banashankari", "jp nagar", "btm layout", "koramangala"),
+    "jp nagar": ("jp nagar", "jayanagar", "banashankari", "btm layout"),
+    "btm layout": ("btm layout", "koramangala", "hsr layout", "jayanagar", "jp nagar"),
+    "koramangala": ("koramangala", "hsr layout", "btm layout", "indiranagar", "jayanagar"),
+    "hsr layout": ("hsr layout", "koramangala", "btm layout", "electronic city"),
+    "indiranagar": ("indiranagar", "mg road", "koramangala", "ulsoor", "whitefield"),
+    "mg road": ("mg road", "indiranagar", "malleshwaram", "church street"),
+    "malleshwaram": ("malleshwaram", "mg road", "rajajinagar", "yeshwanthpur"),
+    "whitefield": ("whitefield", "indiranagar", "marathahalli"),
+    "electronic city": ("electronic city", "hsr layout", "btm layout"),
+}
 
-    peer_candidates = db.scalars(
-        select(Restaurant)
-        .join(Review, Review.restaurant_id == Restaurant.id)
-        .where(
-            Restaurant.slug.like("zomato-%"),
-            Restaurant.id != target.id,
-            Restaurant.region.ilike(f"{area_prefix}%"),
-        )
-        .group_by(Restaurant.id)
-        .order_by(func.count(Review.id).desc())
-        .limit(5)
+_CUISINE_PRICE_MAP: Dict[str, int] = {
+    "South Indian": 280,
+    "Street Food": 220,
+    "Cafe": 450,
+    "Desserts": 380,
+    "Chinese": 500,
+    "Biryani": 550,
+    "North Indian": 600,
+    "Italian": 850,
+    "Seafood": 800,
+    "Multi-Cuisine": 500,
+}
+
+_RELATED_CUISINES: Dict[str, Tuple[str, ...]] = {
+    "South Indian": ("Street Food", "Cafe", "Multi-Cuisine"),
+    "Street Food": ("South Indian", "Desserts", "Cafe"),
+    "North Indian": ("Biryani", "Chinese", "Multi-Cuisine"),
+    "Biryani": ("North Indian", "Seafood", "South Indian"),
+    "Cafe": ("Desserts", "Italian", "South Indian"),
+    "Italian": ("Cafe", "Desserts", "Multi-Cuisine"),
+    "Chinese": ("North Indian", "Biryani", "Street Food"),
+    "Desserts": ("Cafe", "Street Food"),
+    "Seafood": ("South Indian", "Biryani", "North Indian"),
+}
+
+_SEED_META_CACHE: Optional[Dict[int, Tuple[str, int]]] = None
+
+
+def _load_seed_csv_meta() -> Dict[int, Tuple[str, int]]:
+    global _SEED_META_CACHE
+    if _SEED_META_CACHE is not None:
+        return _SEED_META_CACHE
+    meta: Dict[int, Tuple[str, int]] = {}
+    csv_path = Path(__file__).resolve().parents[2] / "seed_data" / "zomato_bangalore_seed.csv"
+    if csv_path.exists():
+        try:
+            with csv_path.open("r", encoding="utf-8", newline="") as f:
+                for row in csv.DictReader(f):
+                    rid = int(row["restaurant_id"])
+                    c_raw = (row.get("cuisines") or "").lower()
+                    cuisine = "Multi-Cuisine"
+                    for cand, kws in [
+                        ("South Indian", ("south indian",)),
+                        ("Biryani", ("biryani",)),
+                        ("North Indian", ("north indian", "mughlai")),
+                        ("Chinese", ("chinese", "asian")),
+                        ("Cafe", ("cafe", "coffee")),
+                        ("Italian", ("italian", "pizza")),
+                        ("Desserts", ("dessert", "ice cream", "bakery")),
+                        ("Seafood", ("seafood", "coastal")),
+                        ("Street Food", ("street food", "fast food")),
+                    ]:
+                        if any(k in c_raw for k in kws):
+                            cuisine = cand
+                            break
+                    cost_digits = re.sub(r"[^\d]", "", row.get("approx_cost") or "")
+                    price = int(cost_digits) if cost_digits else _CUISINE_PRICE_MAP.get(cuisine, 450)
+                    meta[rid] = (cuisine, price)
+        except Exception:
+            pass
+    _SEED_META_CACHE = meta
+    return meta
+
+
+def _infer_cuisine_and_price(
+    rest: Restaurant, menu_cuisines: Dict[int, str], seed_meta: Dict[int, Tuple[str, int]]
+) -> Tuple[str, int]:
+    if rest.id in seed_meta:
+        return seed_meta[rest.id]
+    if rest.id in menu_cuisines and menu_cuisines[rest.id] != "Other":
+        cuisine = menu_cuisines[rest.id]
+        return cuisine, _CUISINE_PRICE_MAP.get(cuisine, 450)
+    low = (rest.name or "").lower()
+    for cuisine, kws in [
+        ("South Indian", ("udupi", "mane", "mtr", "ctr", "vidyarthi", "brahmin", "veena", "dosa", "idli", "sagar", "bhavan", "tiffin", "malgudi", "namma", "kaveri", "carnatic", "dakshin")),
+        ("Biryani", ("biryani", "nizam", "deccan", "donne", "hyderabadi", "charminar")),
+        ("North Indian", ("tandoor", "pind", "dhaba", "kebab", "dilli", "amritsari", "haveli")),
+        ("Chinese", ("wok", "dragon", "bamboo", "sichuan", "hakka", "dim sum", "noodle")),
+        ("Cafe", ("cafe", "roast", "coffee", "brew", "bistro", "bean")),
+        ("Italian", ("trattoria", "napoli", "toscana", "pizzeria", "roma", "pasta", "pizza")),
+        ("Street Food", ("chaat", "bombay", "galli", "pani puri", "vada pav", "khao")),
+        ("Desserts", ("creamery", "patisserie", "bakehouse", "gelato", "velvet", "cocoa", "sweet")),
+        ("Seafood", ("coastal", "karavali", "malabar", "mangalore", "kundapur", "seafood", "harbour")),
+    ]:
+        if any(k in low for k in kws):
+            return cuisine, _CUISINE_PRICE_MAP.get(cuisine, 450)
+    return "Multi-Cuisine", 450
+
+
+def _similarity_score(
+    target_area: str,
+    target_cuisine: str,
+    target_price: int,
+    cand_area: str,
+    cand_cuisine: str,
+    cand_price: int,
+) -> int:
+    score = 0
+    t_area = target_area.split(",")[0].strip().lower()
+    c_area = cand_area.split(",")[0].strip().lower()
+    if t_area and c_area == t_area:
+        score += 45
+    elif t_area in _AREA_CLUSTERS and c_area in _AREA_CLUSTERS[t_area]:
+        score += 28
+    else:
+        score += 10
+
+    if cand_cuisine == target_cuisine:
+        score += 35
+    elif cand_cuisine in _RELATED_CUISINES.get(target_cuisine, ()):
+        score += 18
+    else:
+        score += 5
+
+    diff = abs(cand_price - target_price)
+    if diff <= 120:
+        score += 20
+    elif diff <= 250:
+        score += 12
+    else:
+        score += 4
+    return min(99, score)
+
+
+def _compute_competitor_rows(db: Session, target: Restaurant) -> List[CompetitorRowOut]:
+    all_peers = db.scalars(
+        select(Restaurant).where(Restaurant.slug.like("zomato-%"))
     ).all()
+    if not all_peers:
+        return []
 
-    restaurants_to_score = [target] + list(peer_candidates)
-    rest_ids = [r.id for r in restaurants_to_score]
+    menu_rows = db.execute(select(MenuItem.restaurant_id, MenuItem.cuisine)).all()
+    menu_cuisines: Dict[int, str] = {}
+    for rid, mc in menu_rows:
+        if rid not in menu_cuisines and mc:
+            menu_cuisines[rid] = mc
+
+    seed_meta = _load_seed_csv_meta()
+    target_cuisine, target_price = _infer_cuisine_and_price(target, menu_cuisines, seed_meta)
+
+    rev_counts = dict(
+        db.execute(
+            select(Review.restaurant_id, func.count(Review.id))
+            .where(Review.quality_status != "Excluded Duplicate")
+            .group_by(Review.restaurant_id)
+        ).all()
+    )
+
+    scored_candidates: List[Tuple[int, int, Restaurant, str, int]] = []
+    for cand in all_peers:
+        if cand.id == target.id:
+            continue
+        c_cuisine, c_price = _infer_cuisine_and_price(cand, menu_cuisines, seed_meta)
+        sim = _similarity_score(
+            target.region, target_cuisine, target_price, cand.region, c_cuisine, c_price
+        )
+        cnt = int(rev_counts.get(cand.id, 0))
+        if cnt == 0:
+            continue
+        scored_candidates.append((sim, cnt, cand, c_cuisine, c_price))
+
+    scored_candidates.sort(key=lambda x: (x[0], x[1]), reverse=True)
+    top_peers = scored_candidates[:6]
+
+    restaurants_with_meta: List[Tuple[Restaurant, str, int, int]] = [
+        (target, target_cuisine, target_price, 100)
+    ] + [(c, cu, pr, sim) for sim, _cnt, c, cu, pr in top_peers]
+
+    rest_ids = [r[0].id for r in restaurants_with_meta]
     all_revs = (
         db.scalars(
             select(Review)
@@ -198,27 +357,80 @@ def get_competitors(
     for rev in all_revs:
         revs_by_rest.setdefault(rev.restaurant_id, []).append(rev)
 
-    rows: List[CompetitorRowOut] = []
+    today = date.today()
+    month_keys: List[Tuple[str, str]] = []
+    for m_offset in range(5, -1, -1):
+        # Compute last 6 calendar months
+        year = today.year
+        month = today.month - m_offset
+        while month <= 0:
+            month += 12
+            year -= 1
+        dt = date(year, month, 1)
+        month_keys.append((dt.strftime("%Y-%m"), dt.strftime("%b")))
 
-    for rest in restaurants_to_score:
+    topic_map = [
+        ("Food", ("Food Quality", "Taste")),
+        ("Service", ("Staff Behaviour",)),
+        ("Ambience", ("Ambience", "Cleanliness")),
+        ("Price", ("Price",)),
+        ("Wait Time", ("Waiting Time", "Delivery")),
+    ]
+
+    rows: List[CompetitorRowOut] = []
+    for rest, cuisine, price_for_two, sim_score in restaurants_with_meta:
         revs = revs_by_rest.get(rest.id, [])
         total = len(revs)
         avg_r = (
             round(
-                sum(r.rating_detail.overall_rating if r.rating_detail else 3.0 for r in revs)
-                / total,
+                sum(r.rating_detail.overall_rating if r.rating_detail else 3.5 for r in revs) / total,
                 1,
             )
             if total
             else 0.0
         )
+        pos_cnt = sum(1 for r in revs if r.sentiment == "Positive")
+        neu_cnt = sum(1 for r in revs if r.sentiment == "Neutral")
+        neg_cnt = sum(1 for r in revs if r.sentiment == "Negative")
+        pos_pct = round((pos_cnt / total) * 100) if total else 0
+        neu_pct = round((neu_cnt / total) * 100) if total else 0
+        neg_pct = max(0, 100 - pos_pct - neu_pct) if total else 0
 
-        def aspect_pos_pct(targets: tuple[str, ...]) -> int:
+        def aspect_pos_pct(targets: Tuple[str, ...]) -> int:
             matched = [r for r in revs if any(a in (r.aspects or []) for a in targets)]
             if not matched:
                 return 0
             pos = sum(1 for r in matched if r.sentiment == "Positive")
             return round((pos / len(matched)) * 100)
+
+        # Top liked & disliked topics
+        topic_scores: List[Tuple[str, int, int, int]] = []
+        for label, keys in topic_map:
+            matched = [r for r in revs if any(a in (r.aspects or []) for a in keys)]
+            if not matched:
+                continue
+            p = sum(1 for r in matched if r.sentiment == "Positive")
+            n = sum(1 for r in matched if r.sentiment == "Negative")
+            topic_scores.append((label, p, n, len(matched)))
+
+        top_liked = [
+            t[0] for t in sorted(topic_scores, key=lambda x: (x[1], x[3]), reverse=True)[:2] if t[1] > 0
+        ]
+        top_disliked = [
+            t[0] for t in sorted(topic_scores, key=lambda x: (x[2], x[3]), reverse=True)[:2] if t[2] > 0
+        ]
+
+        # 6-month rating trend
+        by_ym: Dict[str, List[float]] = defaultdict(list)
+        for r in revs:
+            if r.review_date:
+                ym = r.review_date.strftime("%Y-%m")
+                by_ym[ym].append(r.rating_detail.overall_rating if r.rating_detail else 3.5)
+        trend_points: List[CompetitorTrendPointOut] = []
+        for ym, lbl in month_keys:
+            vals = by_ym.get(ym, [])
+            m_avg = round(sum(vals) / len(vals), 2) if vals else avg_r
+            trend_points.append(CompetitorTrendPointOut(month=lbl, avg_rating=m_avg, count=len(vals)))
 
         rows.append(
             CompetitorRowOut(
@@ -231,10 +443,109 @@ def get_competitors(
                 food_sentiment=aspect_pos_pct(("Food Quality", "Taste")),
                 service_sentiment=aspect_pos_pct(("Staff Behaviour",)),
                 cleanliness=aspect_pos_pct(("Cleanliness",)),
+                cuisine=cuisine,
+                price_for_two=price_for_two,
+                similarity_score=sim_score,
+                positive_pct=pos_pct,
+                neutral_pct=neu_pct,
+                negative_pct=neg_pct,
+                top_liked=top_liked,
+                top_disliked=top_disliked,
+                monthly_trend=trend_points,
             )
         )
+    return rows
+
+
+@router.get("/competitors", response_model=List[CompetitorRowOut])
+def get_competitors(
+    restaurant_id: Optional[int] = Query(default=None),
+    current_user: Dict[str, Any] = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> List[CompetitorRowOut]:
+    """Compare the selected restaurant against 5-8 similarity-ranked Bangalore peers."""
+    del current_user
+    target = _resolve_zomato_restaurant(db, restaurant_id)
+    cache_key = ("competitors_v2", str(db.get_bind().url), target.id)
+    cached = api_cache.get(cache_key)
+    if cached is not None:
+        return cached
+    rows = _compute_competitor_rows(db, target)
     api_cache.set(cache_key, rows, ttl=60.0)
     return rows
+
+
+@router.get("/competitors/summary", response_model=CompetitorSummaryOut)
+def get_competitors_summary(
+    restaurant_id: Optional[int] = Query(default=None),
+    current_user: Dict[str, Any] = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> CompetitorSummaryOut:
+    """Return where the selected restaurant leads, lags, and 3-5 actionable recommendations."""
+    del current_user
+    target = _resolve_zomato_restaurant(db, restaurant_id)
+    rows = _compute_competitor_rows(db, target)
+    self_row = next((r for r in rows if r.is_self), None)
+    peers = [r for r in rows if not r.is_self]
+
+    if not self_row or not peers:
+        return CompetitorSummaryOut(
+            restaurant_id=target.id,
+            restaurant_name=target.name,
+            leads=[],
+            lags=[],
+            recommendations=["Collect more reviews to unlock competitor benchmarking."],
+        )
+
+    peer_avg_rating = round(sum(p.avg_rating for p in peers) / len(peers), 2)
+    peer_food = round(sum(p.food_sentiment for p in peers) / len(peers))
+    peer_service = round(sum(p.service_sentiment for p in peers) / len(peers))
+    peer_clean = round(sum(p.cleanliness for p in peers) / len(peers))
+    peer_pos = round(sum(p.positive_pct for p in peers) / len(peers))
+
+    leads: List[str] = []
+    lags: List[str] = []
+    recs: List[str] = []
+
+    if self_row.avg_rating >= peer_avg_rating:
+        leads.append(f"Overall rating ({self_row.avg_rating:.1f}★) leads peer average ({peer_avg_rating:.1f}★).")
+    else:
+        lags.append(f"Overall rating ({self_row.avg_rating:.1f}★) trails peer average ({peer_avg_rating:.1f}★).")
+        recs.append("Focus on turning 3-star neutral visits into 4–5 star reviews by addressing top wait-time complaints.")
+
+    if self_row.food_sentiment >= peer_food:
+        leads.append(f"Food sentiment ({self_row.food_sentiment}%) outperforms similar {self_row.cuisine} peers ({peer_food}%).")
+    else:
+        lags.append(f"Food & taste sentiment ({self_row.food_sentiment}%) lags behind nearby peers ({peer_food}%).")
+        recs.append("Audit kitchen consistency and highlight top-rated signature dishes on the menu.")
+
+    if self_row.service_sentiment >= peer_service:
+        leads.append(f"Service & hospitality ({self_row.service_sentiment}%) beats peer average ({peer_service}%).")
+    else:
+        lags.append(f"Competitors score higher on service speed & hospitality ({peer_service}% vs {self_row.service_sentiment}%).")
+        recs.append("Improve peak-hour table turnaround and takeaway queue communication.")
+
+    if self_row.cleanliness >= peer_clean:
+        leads.append(f"Cleanliness & ambience ({self_row.cleanliness}%) ranks ahead of peers ({peer_clean}%).")
+    else:
+        lags.append(f"Cleanliness & ambience ({self_row.cleanliness}%) trails peer benchmark ({peer_clean}%).")
+        recs.append("Schedule 30-minute dining area & restroom checks during busy weekend hours.")
+
+    if self_row.positive_pct < peer_pos:
+        recs.append(f"Overall positive sentiment ({self_row.positive_pct}% vs {peer_pos}% peer avg) can grow by replying to recent negative reviews with targeted offers.")
+    else:
+        recs.append(f"Maintain your {self_row.positive_pct}% positive share by promoting weekday combos around ₹{self_row.price_for_two} for two.")
+
+    if len(recs) < 3:
+        recs.append("Track competitor rating trends monthly to spot seasonal shifts in your Bangalore micro-market.")
+
+    return CompetitorSummaryOut(
+        restaurant_id=target.id,
+        restaurant_name=target.name,
+        leads=leads,
+        lags=lags,
+        recommendations=recs[:5],
+    )
 
 
 _PROMO_RE = re.compile(

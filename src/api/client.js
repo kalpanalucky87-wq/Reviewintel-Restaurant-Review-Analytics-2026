@@ -411,6 +411,11 @@ export async function fetchCompetitorsApi(restaurantId) {
   return request(`/api/competitors${qs}`);
 }
 
+export async function fetchCompetitorsSummaryApi(restaurantId) {
+  const qs = restaurantId ? `?restaurant_id=${encodeURIComponent(restaurantId)}` : '';
+  return request(`/api/competitors/summary${qs}`);
+}
+
 export async function fetchQualitySummaryApi(restaurantId) {
   const qs = restaurantId ? `?restaurant_id=${encodeURIComponent(restaurantId)}` : '';
   return request(`/api/quality${qs}`);
