@@ -340,7 +340,18 @@ html.dark .ri-card-flat:hover {
   box-shadow: 0 0 18px var(--accent-soft), inset 0 1px 0 rgba(255, 255, 255, 0.35);
 }
 
-html[data-theme='arctic-glass'] .ri-sidebar-active {
+.ri-sidebar-pill {
+  background: linear-gradient(135deg, var(--accent) 0%, var(--accent-2) 100%);
+  box-shadow: 0 0 18px var(--accent-soft), inset 0 1px 0 rgba(255, 255, 255, 0.35);
+  will-change: top, height, opacity;
+}
+
+.ri-sidebar-active-text {
+  color: var(--bg) !important;
+}
+
+html[data-theme='arctic-glass'] .ri-sidebar-active,
+html[data-theme='arctic-glass'] .ri-sidebar-active-text {
   color: #ffffff !important;
 }
 
@@ -826,7 +837,7 @@ html.dark .bh-dark-scope .text-\[var\(--text-secondary\)\] {
 }
 
 .ri-route-enter {
-  animation: riRouteEnter 300ms ease-out forwards;
+  /* Handled by GSAP page transitions in App.jsx; kept as fallback class */
 }
 
 @keyframes riCardFadeUp {

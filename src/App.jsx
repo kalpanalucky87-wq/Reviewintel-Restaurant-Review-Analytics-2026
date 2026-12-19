@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useCallback, useEffect, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   Navigate,
   Route,
@@ -15,6 +15,12 @@ import { SectionErrorBoundary } from './components/SectionErrorBoundary';
 import { RiaAssistant } from './components/RiaAssistant';
 import { AssistantErrorBoundary } from './components/AssistantErrorBoundary';
 import { getRatingTone } from './utils/colorCoding';
+import {
+  animateCardsStagger,
+  animatePageIn,
+  animatePageOut,
+  animateSidebarPill,
+} from './utils/gsapMotion';
 
 const LoginPage = lazy(() => import('./pages/LoginPage').then((m) => ({ default: m.LoginPage })));
 const DashboardPage = lazy(() => import('./pages/DashboardPage').then((m) => ({ default: m.DashboardPage })));
@@ -106,6 +112,115 @@ const VALID_VIEWS = new Set([
   'login',
 ]);
 
+function SidebarNav({ activeView, restaurants, onNavigate, onCloseMobile }) {
+  const navRef = useRef(null);
+  const pillRef = useRef(null);
+  const prevPosRef = useRef(null);
+
+  useLayoutEffect(() => {
+    animateSidebarPill(pillRef.current, navRef.current, activeView, prevPosRef);
+  }, [activeView]);
+
+  return (
+    <div className="flex flex-col h-full">
+      <div className="px-4 py-3 min-h-[4.25rem] flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] shrink-0">
+        <button
+          type="button"
+          onClick={() => onNavigate('dashboard')}
+          className="flex items-center gap-3 text-left min-w-0 flex-1"
+        >
+          <div
+            className="w-10 h-10 rounded-xl flex items-center justify-center text-[#F8F1F6] shrink-0 shadow-sm border border-[#E9B872]/45"
+            style={{ background: 'linear-gradient(135deg, #2A1230 0%, #5B2163 65%, #E9B872 140%)' }}
+          >
+            <Icon name="restaurant" size={20} className="shrink-0 text-[#E9B872]" />
+          </div>
+          <div className="min-w-0">
+            <span className="font-headline text-title-lg text-[var(--text-primary)] block truncate">
+              ReviewIntel
+            </span>
+            <span className="font-label text-[11px] text-[var(--text-secondary)] block truncate">
+              Analytics Suite
+            </span>
+          </div>
+        </button>
+        <button
+          type="button"
+          onClick={onCloseMobile}
+          className="lg:hidden p-1.5 rounded-lg text-[var(--text-secondary)] hover:bg-[var(--accent-tint)] shrink-0"
+          aria-label="Close navigation menu"
+        >
+          <Icon name="close" size={20} className="shrink-0" />
+        </button>
+      </div>
+
+      <nav
+        ref={navRef}
+        aria-label="Restaurant sections"
+        className="relative flex-1 overflow-y-auto overflow-x-hidden px-3 py-4 flex flex-col gap-1"
+      >
+        <div
+          ref={pillRef}
+          aria-hidden="true"
+          className="ri-sidebar-pill pointer-events-none absolute left-3 right-3 rounded-xl z-0 opacity-0"
+        />
+        {TABS.map((tab) => {
+          const isActive = activeView === tab.id;
+          return (
+            <button
+              key={tab.id}
+              data-nav-id={tab.id}
+              type="button"
+              onClick={() => onNavigate(tab.id)}
+              className={`relative z-10 w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl font-label text-label-lg text-left transition-colors duration-200 ${
+                isActive
+                  ? 'ri-sidebar-active-text font-semibold'
+                  : 'text-[var(--text-secondary)] hover:bg-[var(--accent-tint)] hover:text-[var(--accent-primary)]'
+              }`}
+            >
+              <Icon
+                name={tab.icon}
+                size={19}
+                className={`shrink-0 ${isActive ? 'text-current' : ''}`}
+              />
+              <span className="truncate">{tab.label}</span>
+            </button>
+          );
+        })}
+      </nav>
+
+      <div className="p-3 border-t border-[var(--border-subtle)] shrink-0 flex flex-col gap-2.5">
+        <div className="px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] flex items-center justify-between gap-2 text-[11px]">
+          <span className="inline-flex items-center gap-1.5 text-[var(--text-primary)] font-medium truncate">
+            <span
+              className="w-2 h-2 rounded-full shrink-0"
+              style={{
+                backgroundColor: restaurants.length > 0 ? 'var(--positive)' : 'var(--neutral)',
+              }}
+            />
+            {restaurants.length > 0 ? 'Zomato DB Connected' : 'Connecting...'}
+          </span>
+          <span className="text-[var(--text-secondary)] tabular-nums shrink-0">
+            {restaurants.length} {restaurants.length === 1 ? 'listing' : 'listings'}
+          </span>
+        </div>
+        <button
+          type="button"
+          onClick={() => onNavigate('settings')}
+          className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl font-label text-label-lg text-left transition-all duration-state-change ${
+            activeView === 'settings'
+              ? 'ri-sidebar-active bg-[var(--accent-primary)] text-white shadow-sm'
+              : 'text-[var(--text-secondary)] hover:bg-[var(--accent-tint)] hover:text-[var(--accent-primary)]'
+          }`}
+        >
+          <Icon name="settings" size={19} className="shrink-0" />
+          <span className="truncate">Settings &amp; Profile</span>
+        </button>
+      </div>
+    </div>
+  );
+}
+
 export default function App() {
   const location = useLocation();
   const routerNavigate = useNavigate();
@@ -127,11 +242,44 @@ export default function App() {
   const [pendingOfferReplyText, setPendingOfferReplyText] = useState('');
   const [pendingOfferPrefill, setPendingOfferPrefill] = useState(null);
   const [refreshTick, setRefreshTick] = useState(0);
+  const [isRefreshing, setIsRefreshing] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [displayLocation, setDisplayLocation] = useState(location);
+  const pageContentRef = useRef(null);
+  const hasMountedRef = useRef(false);
 
   useEffect(() => {
     setMobileMenuOpen(false);
   }, [location.pathname]);
+
+  // Smooth GSAP route exit -> swap -> entrance + card stagger
+  useEffect(() => {
+    if (location.pathname === displayLocation.pathname) return undefined;
+    let cancelled = false;
+    const el = pageContentRef.current;
+    animatePageOut(el).then(() => {
+      if (!cancelled) {
+        setDisplayLocation(location);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [location, displayLocation.pathname]);
+
+  useLayoutEffect(() => {
+    const el = pageContentRef.current;
+    if (!el) return undefined;
+    if (hasMountedRef.current) {
+      animatePageIn(el);
+    } else {
+      hasMountedRef.current = true;
+    }
+    const raf = requestAnimationFrame(() => {
+      animateCardsStagger(el);
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [displayLocation.pathname, refreshTick]);
 
   const syncBackendSession = useCallback(async (searchTerm = '') => {
     const token = getStoredToken();
@@ -411,101 +559,29 @@ export default function App() {
     navigate('assistant');
   };
 
-  const sidebarNav = (
-    <div className="flex flex-col h-full">
-      <div className="px-4 py-3 min-h-[4.25rem] flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] shrink-0">
-        <button
-          type="button"
-          onClick={() => navigate('dashboard')}
-          className="flex items-center gap-3 text-left min-w-0 flex-1"
-        >
-          <div
-            className="w-10 h-10 rounded-xl flex items-center justify-center text-[#F8F1F6] shrink-0 shadow-sm border border-[#E9B872]/45"
-            style={{ background: 'linear-gradient(135deg, #2A1230 0%, #5B2163 65%, #E9B872 140%)' }}
-          >
-            <Icon name="restaurant" size={20} className="shrink-0 text-[#E9B872]" />
-          </div>
-          <div className="min-w-0">
-            <span className="font-headline text-title-lg text-[var(--text-primary)] block truncate">
-              ReviewIntel
-            </span>
-            <span className="font-label text-[11px] text-[var(--text-secondary)] block truncate">
-              Analytics Suite
-            </span>
-          </div>
-        </button>
-        <button
-          type="button"
-          onClick={() => setMobileMenuOpen(false)}
-          className="lg:hidden p-1.5 rounded-lg text-[var(--text-secondary)] hover:bg-[var(--accent-tint)] shrink-0"
-          aria-label="Close navigation menu"
-        >
-          <Icon name="close" size={20} className="shrink-0" />
-        </button>
-      </div>
-
-      <nav aria-label="Restaurant sections" className="flex-1 overflow-y-auto overflow-x-hidden px-3 py-4 flex flex-col gap-1">
-        {TABS.map((tab) => {
-          const isActive = activeView === tab.id;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => navigate(tab.id)}
-              className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl font-label text-label-lg text-left transition-all duration-state-change ${
-                isActive
-                  ? 'ri-sidebar-active bg-[var(--accent-primary)] text-white shadow-sm'
-                  : 'text-[var(--text-secondary)] hover:bg-[var(--accent-tint)] hover:text-[var(--accent-primary)]'
-              }`}
-            >
-              <Icon
-                name={tab.icon}
-                size={19}
-                className={`shrink-0 ${isActive ? 'text-current' : ''}`}
-              />
-              <span className="truncate">{tab.label}</span>
-            </button>
-          );
-        })}
-      </nav>
-
-      <div className="p-3 border-t border-[var(--border-subtle)] shrink-0 flex flex-col gap-2.5">
-        <div className="px-3 py-2 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] flex items-center justify-between gap-2 text-[11px]">
-          <span className="inline-flex items-center gap-1.5 text-[var(--text-primary)] font-medium truncate">
-            <span
-              className="w-2 h-2 rounded-full shrink-0"
-              style={{
-                backgroundColor: restaurants.length > 0 ? 'var(--positive)' : 'var(--neutral)',
-              }}
-            />
-            {restaurants.length > 0 ? 'Zomato DB Connected' : 'Connecting...'}
-          </span>
-          <span className="text-[var(--text-secondary)] tabular-nums shrink-0">
-            {restaurants.length} {restaurants.length === 1 ? 'listing' : 'listings'}
-          </span>
-        </div>
-        <button
-          type="button"
-          onClick={() => navigate('settings')}
-          className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl font-label text-label-lg text-left transition-all duration-state-change ${
-            activeView === 'settings'
-              ? 'ri-sidebar-active bg-[var(--accent-primary)] text-white shadow-sm'
-              : 'text-[var(--text-secondary)] hover:bg-[var(--accent-tint)] hover:text-[var(--accent-primary)]'
-          }`}
-        >
-          <Icon name="settings" size={19} className="shrink-0" />
-          <span className="truncate">Settings &amp; Profile</span>
-        </button>
-      </div>
-    </div>
-  );
+  const handleRefresh = async () => {
+    if (isRefreshing) return;
+    setIsRefreshing(true);
+    try {
+      await animatePageOut(pageContentRef.current);
+      await syncBackendSession(restaurantSearch);
+      setRefreshTick((t) => t + 1);
+    } finally {
+      setIsRefreshing(false);
+    }
+  };
 
   return (
     <div className="relative min-h-screen bg-[var(--bg-page)] text-[var(--text-primary)] flex">
       <ReviewsToInsightsBg intensity={activeView === 'dashboard' ? 'light' : 'faint'} />
       {/* Desktop Left Sidebar */}
       <aside className="ri-sidebar relative z-10 hidden lg:flex lg:flex-col lg:w-64 lg:shrink-0 lg:sticky lg:top-3 lg:my-3 lg:ml-3 lg:h-[calc(100vh-1.5rem)] lg:rounded-2xl bg-[var(--bg-card)] border-r border-[var(--border-subtle)] overflow-hidden">
-        {sidebarNav}
+        <SidebarNav
+          activeView={activeView}
+          restaurants={restaurants}
+          onNavigate={navigate}
+          onCloseMobile={() => setMobileMenuOpen(false)}
+        />
       </aside>
 
       {/* Mobile Drawer Sidebar */}
@@ -516,7 +592,12 @@ export default function App() {
             onClick={() => setMobileMenuOpen(false)}
           />
           <aside className="ri-sidebar relative z-10 w-72 max-w-[82vw] h-full rounded-r-2xl bg-[var(--bg-card)] border-r border-[var(--border-subtle)] shadow-xl overflow-hidden">
-            {sidebarNav}
+            <SidebarNav
+              activeView={activeView}
+              restaurants={restaurants}
+              onNavigate={navigate}
+              onCloseMobile={() => setMobileMenuOpen(false)}
+            />
           </aside>
         </div>
       )}
@@ -542,6 +623,23 @@ export default function App() {
             </div>
 
             <div className="flex items-center gap-2.5 shrink-0">
+              <button
+                type="button"
+                onClick={handleRefresh}
+                disabled={isRefreshing}
+                aria-label="Refresh dashboard data"
+                title="Refresh data"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] hover:bg-[var(--accent-tint)] disabled:opacity-60 text-[var(--text-primary)] font-label text-label-sm transition-colors"
+              >
+                <Icon
+                  name="refresh"
+                  size={16}
+                  className={isRefreshing ? 'animate-spin' : ''}
+                />
+                <span className="hidden sm:inline">
+                  {isRefreshing ? 'Refreshing...' : 'Refresh'}
+                </span>
+              </button>
               <SectionErrorBoundary name="Theme Switcher" compact>
                 <ThemeSwitcher />
               </SectionErrorBoundary>
@@ -701,8 +799,8 @@ export default function App() {
         <TimeTravelProvider restaurantId={restaurantId}>
         <SectionErrorBoundary name="Page View">
         <Suspense fallback={<PageLoader />}>
-        <div key={location.pathname} className="ri-route-enter">
-        <Routes>
+        <div ref={pageContentRef} key={refreshTick}>
+        <Routes location={displayLocation}>
           <Route path="/" element={<Navigate to="/dashboard" replace />} />
           <Route
             path="/dashboard"
