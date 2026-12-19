@@ -835,6 +835,7 @@ export function RiaAssistant({
           role: 'assistant',
           text: bodyText,
           quotes,
+          suggestions: Array.isArray(res.suggestions) ? res.suggestions : [],
         },
       ]);
       if (speakReply) {
@@ -1317,6 +1318,21 @@ export function RiaAssistant({
                       <p className="text-[11px] text-[var(--text-secondary)] bg-[var(--bg-elevated)] px-2.5 py-1.5 rounded-lg border border-[var(--border-subtle)]">
                         {t.voiceMissingHint}
                       </p>
+                    )}
+
+                    {!isUser && Array.isArray(msg.suggestions) && msg.suggestions.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5 pt-1">
+                        {msg.suggestions.map((chip) => (
+                          <button
+                            key={chip}
+                            type="button"
+                            onClick={() => submitQuestion(chip)}
+                            className="px-2.5 py-1 rounded-full bg-[var(--bg-elevated)] hover:bg-[var(--accent-tint)] border border-[var(--border-subtle)] hover:border-[var(--accent-border)] text-[11px] font-label text-[var(--text-primary)] transition-colors"
+                          >
+                            {chip}
+                          </button>
+                        ))}
+                      </div>
                     )}
 
                     {msg.report?.type === 'analysis' && <AnalysisCard report={msg.report} />}

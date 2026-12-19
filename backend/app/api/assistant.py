@@ -146,6 +146,7 @@ class AssistantQueryOut(BaseModel):
     total_reviews: int = 0
     sections: List[AssistantSectionOut]
     excerpts: List[AssistantExcerptOut]
+    suggestions: List[str] = Field(default_factory=list)
 
 
 def _try_groq_synthesis(
@@ -371,7 +372,7 @@ _SMALL_TALK_NAME = (
 )
 _SMALL_TALK_PURPOSE = (
     "why are you here", "what do you do", "what can you do", "how can you help",
-    "என்ன செய்வ", "உதவி", "காரணம்", "क्यों", "क्या कर", "मदद", "ఎందుకు", "ఏమి చేయ", "ಸಹಾಯ", "ಯಾಕೆ", "enu maad",
+    "என்ன செய்வ", "உதவி", "காரணம்", "ஏன் இங்கே", "இங்கே ஏன்", "क्यों", "क्या कर", "मदद", "ఎందుకు", "ఏమి చేయ", "ಸಹಾಯ", "ಯಾಕೆ", "enu maad",
 )
 _SMALL_TALK_GREET = (
     "hi", "hello", "hey", "vanakkam", "வணக்கம்", "namaste", "नमस्ते",
@@ -445,24 +446,194 @@ def _is_gibberish(text: str) -> bool:
     return False
 
 
-def _match_small_talk_or_gibberish(
-    question: str,
-    restaurant_name: str,
-    language: str,
-) -> Optional[str]:
+_SONG_KEYWORDS = (
+    "sing", "song", "samantha", "tune", "music", "melody", "lyrics",
+    "paattu", "பாட்டு", "பாடு", "gaana", "गाना", "गीत", "गाओ",
+    "paata", "పాట", "పాడు", "haadu", "ಹಾಡು", "ಹಾಡು ಹೇಳು",
+)
+_JOKE_KEYWORDS = (
+    "joke", "funny", "laugh", "comedy", "நகைச்சுவை", "ஜோக்",
+    "चुटकुला", "जोक", "हँसा", "జోక్", "హాస్యం", "ಜೋಕ್", "ಹಾಸ್ಯ",
+)
+_POEM_STORY_KEYWORDS = (
+    "riddle", "poem", "story", "quote", "கவிதை", "கதை", "புதிர்",
+    "कविता", "कहानी", "पहेली", "కవిత", "కథ", "పొడుపుకథ", "ಕವಿತೆ", "ಕಥೆ", "ಒಗಟು",
+)
+_ANALYTICS_KEYWORDS = (
+    "review", "reviews", "rating", "ratings", "star", "stars", "score",
+    "customer", "customers", "guest", "guests", "feedback", "restaurant",
+    "sentiment", "positive", "negative", "neutral", "food", "taste", "dish",
+    "menu", "dosa", "idli", "vada", "coffee", "biryani", "service", "staff",
+    "wait", "waiting", "delay", "price", "cost", "expensive", "clean",
+    "hygiene", "ambience", "ambiance", "delivery", "offer", "offers", "discount",
+    "competitor", "competitors", "compare", "trend", "trends", "complain", "complaint",
+    "complaints", "worst", "best", "like", "popular", "quality", "improve", "recommend",
+    "summary", "report", "health", "mane thindi", "udupi", "mtr", "ctr",
+    # Indic & Romanized analytics terms
+    "மதிப்பீடு", "மதிப்புரை", "புகார்", "சலுகை", "போட்டி", "ட்ரெண்ட்", "உணவு", "சுவை", "சேவை",
+    "रेटिंग", "रिव्यू", "शिकायत", "ऑफर", "प्रतिस्पर्धी", "ट्रेंड", "खाना", "स्वाद", "सेवा",
+    "రేటింగ్", "రివ్యూ", "ఫిర్యాదు", "ఆఫర్", "పోటీ", "ట్రెండ్", "భోజనం", "రుచి", "సర్వీస్",
+    "ರೇಟಿಂಗ್", "ವಿಮರ್ಶೆ", "ದೂರು", "ಆಫರ್", "ಪ್ರತಿಸ್ಪರ್ಧಿ", "ಟ್ರೆಂಡ್", "ಊಟ", "ರುಚಿ", "ಸೇವೆ",
+    "epdi", "eppadi", "irukku", "kaisa", "kaise", "ela", "unnayi", "hege", "hegide",
+)
+
+_ENTERTAINMENT_REPLIES: Dict[str, Dict[str, str]] = {
+    "song": {
+        "en": (
+            "I can't sing the real copyrighted lyrics, but I'm a big fan too! Here's a little original tune I made just for {rest}: 🎶\n\n"
+            "Warm plates glowing in the evening light,\n"
+            "Freshly brewed coffee and a crispy bite,\n"
+            "Happy guests smiling at every table row,\n"
+            "Five-star memories help {rest} grow!\n\n"
+            "Want me to check your latest reviews now?"
+        ),
+        "ta": (
+            "உண்மையான பாடல் வரிகளை நான் பாட முடியாது, ஆனால் நானும் பெரிய ரசிகைதான்! {rest} உணவகத்திற்காக ஒரு குட்டி பாடல் இதோ: 🎶\n\n"
+            "சூடான தோசையும் மணம் வீசும் காபியும்,\n"
+            "சிரிக்கும் முகங்களும் சுவையான உணவும்,\n"
+            "நல்ல விமர்சனம் தினமும் சேரட்டும்,\n"
+            "{rest} புகழ் எங்கும் பரவட்டும்!\n\n"
+            "இப்போது உங்கள் சமீபத்திய மதிப்புரைகளைப் பார்க்கலாமா?"
+        ),
+        "hi": (
+            "मैं असली कॉपीराइट गीत नहीं गा सकती, पर मैं भी बड़ी फैन हूँ! {rest} के लिए मेरी तरफ़ से एक छोटी सी धुन: 🎶\n\n"
+            "गरमा-गरम स्वाद और खुशबू की बहार,\n"
+            "मुस्कुराते मेहमान और बढ़ता प्यार,\n"
+            "हर टेबल पर गूँजे तारीफ़ों का शोर,\n"
+            "पाँच-सितारा बने {rest} हर ओर!\n\n"
+            "क्या मैं अब आपके ताज़ा रिव्यू देखूँ?"
+        ),
+        "te": (
+            "అసలు పాట సాహిత్యం నేను పాడలేను కానీ, నేను కూడా పెద్ద అభిమానినే! {rest} కోసం నా చిన్న ఒరిజినల్ పాట ఇదిగో: 🎶\n\n"
+            "వేడి వేడి రుచులు, సువాసనల జల్లు,\n"
+            "నవ్వుతున్న అతిథులు, ఆనందపు కల్లు,\n"
+            "ప్రతి టేబుల్ వద్ద మంచి మాటలెన్నో,\n"
+            "{rest} పేరు ఎప్పుడూ వెలగాలెన్నో!\n\n"
+            "ఇప్పుడు మీ తాజా రివ్యూలను చూడమంటారా?"
+        ),
+        "kn": (
+            "ನಿಜವಾದ ಹಾಡಿನ ಸಾಹಿತ್ಯವನ್ನು ನಾನು ಹಾಡಲು ಸಾಧ್ಯವಿಲ್ಲ, ಆದರೆ ನಾನೂ ದೊಡ್ಡ ಅಭಿಮಾನಿ! {rest} ಗಾಗಿ ನನ್ನದೇ ಒಂದು ಪುಟ್ಟ ಹಾಡು ಇಲ್ಲಿದೆ: 🎶\n\n"
+            "ಬಿಸಿ ಬಿಸಿ ತಿಂಡಿ, ಘಮಘಮಿಸುವ ಕಾಫಿ,\n"
+            "ನಗುತ್ತಿರುವ ಅತಿಥಿಗಳ ಮನಸ್ಸು ಖುಷಿ,\n"
+            "ಪ್ರತಿ ಟೇಬಲ್‌ನಲ್ಲೂ ಒಳ್ಳೆಯ ಮಾತಿನ ಸವಿ,\n"
+            "{rest} ಕೀರ್ತಿ ದಿನವೂ ಬೆಳೆಯಲಿ!\n\n"
+            "ಈಗ ನಿಮ್ಮ ಇತ್ತೀಚಿನ ವಿಮರ್ಶೆಗಳನ್ನು ನೋಡೋಣವೇ?"
+        ),
+    },
+    "joke": {
+        "en": (
+            "Why did the masala dosa apply for a job at {rest}? Because it wanted to be on a roll! 😄\n\n"
+            "Want me to check your latest reviews now?"
+        ),
+        "ta": (
+            "{rest} உணவகத்தில் மசாலா தோசை ஏன் எப்போதும் சிரித்துக் கொண்டே இருக்கிறது? ஏனென்றால் அதற்கு நிறைய 5-ஸ்டார் ரசிகர்கள் இருக்கிறார்கள்! 😄\n\n"
+            "இப்போது உங்கள் சமீபத்திய மதிப்புரைகளைப் பார்க்கலாமா?"
+        ),
+        "hi": (
+            "{rest} में मसाला डोसा हमेशा इतना खुश क्यों रहता है? क्योंकि हर ग्राहक उसे 5-स्टार मुस्कान देता है! 😄\n\n"
+            "क्या मैं अब आपके ताज़ा रिव्यू देखूँ?"
+        ),
+        "te": (
+            "{rest} లో మసాలా దోస ఎప్పుడూ ఎందుకు నవ్వుతూ ఉంటుంది? ఎందుకంటే దానికి 5-స్టార్ అభిమానులు ఎక్కువ కదా! 😄\n\n"
+            "ఇప్పుడు మీ తాజా రివ్యూలను చూడమంటారా?"
+        ),
+        "kn": (
+            "{rest} ನಲ್ಲಿ ಮಸಾಲೆ ದೋಸೆ ಯಾವಾಗಲೂ ಯಾಕೆ ನಗುತ್ತಿರುತ್ತದೆ? ಯಾಕೆಂದರೆ ಅದಕ್ಕೆ 5-ಸ್ಟಾರ್ ಅಭಿಮಾನಿಗಳು ಜಾಸ್ತಿ! 😄\n\n"
+            "ಈಗ ನಿಮ್ಮ ಇತ್ತೀಚಿನ ವಿಮರ್ಶೆಗಳನ್ನು ನೋಡೋಣವೇ?"
+        ),
+    },
+    "poem": {
+        "en": (
+            "Here's a quick restaurant riddle for {rest}: What has a golden crust, makes every morning bright, and earns 5-star reviews? A crispy masala dosa! ✨\n\n"
+            "Want me to check your latest reviews now?"
+        ),
+        "ta": (
+            "{rest}-க்கான ஒரு குட்டி கவிதை: சூடான சுவையும், அன்பான சேவையும், மகிழ்ச்சியான வாடிக்கையாளர்களும் சேரும்போது ஒவ்வொரு நாளும் ஒரு திருவிழாதான்! ✨\n\n"
+            "இப்போது உங்கள் சமீபத்திய மதிப்புரைகளைப் பார்க்கலாமா?"
+        ),
+        "hi": (
+            "{rest} के लिए एक छोटी सी कविता: जब गरम स्वाद और प्यार भरी सेवा मिल जाए, तो हर ग्राहक मुस्कुराता हुआ वापस आए! ✨\n\n"
+            "क्या मैं अब आपके ताज़ा रिव्यू देखूँ?"
+        ),
+        "te": (
+            "{rest} కోసం ఒక చిన్న కవిత: మంచి రుచి, చిరునవ్వుతో కూడిన సేవ కలిస్తే ప్రతి కస్టమర్ ఆనందంగా తిరిగి వస్తారు! ✨\n\n"
+            "ఇప్పుడు మీ తాజా రివ్యూలను చూడమంటారా?"
+        ),
+        "kn": (
+            "{rest} ಗಾಗಿ ಒಂದು ಪುಟ್ಟ ಕವಿತೆ: ರುಚಿಯಾದ ಆಹಾರ ಮತ್ತು ಪ್ರೀತಿಯ ಸೇವೆ ಸೇರಿದಾಗ, ಪ್ರತಿಯೊಬ್ಬ ಗ್ರಾಹಕರೂ ನಗುತ್ತಾ ಮರಳಿ ಬರುತ್ತಾರೆ! ✨\n\n"
+            "ಈಗ ನಿಮ್ಮ ಇತ್ತೀಚಿನ ವಿಮರ್ಶೆಗಳನ್ನು ನೋಡೋಣವೇ?"
+        ),
+    },
+}
+
+_GENERAL_OFFTOPIC_REPLIES: Dict[str, str] = {
+    "en": "That's a fun question outside restaurant analytics, and I'm always happy to chat! Whenever you're ready, I can check {rest}'s ratings, worst reviews, offers, or nearby competitors. 😊",
+    "ta": "அது உணவக பகுப்பாய்விற்கு அப்பாற்பட்ட சுவாரஸ்யமான கேள்வி! உங்களுக்குத் தேவைப்படும்போது {rest} மதிப்பீடுகள், புகார்கள், சலுகைகள் அல்லது போட்டியாளர்களை நான் உடனே காட்டத் தயாராக இருக்கிறேன். 😊",
+    "hi": "यह रेस्टोरेंट एनालिटिक्स से बाहर का एक दिलचस्प सवाल है! जब भी आप चाहें, मैं {rest} की रेटिंग, शिकायतें, ऑफर या प्रतिस्पर्धियों की जानकारी तुरंत दिखा सकती हूँ। 😊",
+    "te": "ఇది రెస్టారెంట్ అనలిటిక్స్‌కు వెలుపల ఉన్న ఆసక్తికరమైన ప్రశ్న! మీరు ఎప్పుడు కోరుకున్నా {rest} రేటింగ్‌లు, ఫిర్యాదులు, ఆఫర్లు లేదా పోటీదారుల వివరాలు చూపించడానికి నేను సిద్ధంగా ఉన్నాను. 😊",
+    "kn": "ಇದು ರೆಸ್ಟೋರೆಂಟ್ ಅನಾಲಿಟಿಕ್ಸ್‌ನ ಹೊರಗಿನ ಆಸಕ್ತಿದಾಯಕ ಪ್ರಶ್ನೆ! ನಿಮಗೆ ಬೇಕಾದಾಗ {rest} ರೇಟಿಂಗ್, ದೂರುಗಳು, ಆಫರ್‌ಗಳು ಅಥವಾ ಪ್ರತಿಸ್ಪರ್ಧಿಗಳ ಮಾಹಿತಿಯನ್ನು ತೋರಿಸಲು ನಾನು ಸಿದ್ಧಳಿದ್ದೇನೆ. 😊",
+}
+
+_SUGGESTION_CHIPS: Dict[str, List[str]] = {
+    "en": ["What is my rating?", "Show worst reviews", "Who are my competitors?"],
+    "ta": ["என் மதிப்பீடு என்ன?", "மோசமான மதிப்புரைகள் காட்டு", "போட்டியாளர்கள் யார்?"],
+    "hi": ["मेरी रेटिंग क्या है?", "सबसे खराब रिव्यू दिखाओ", "प्रतिस्पर्धी कौन हैं?"],
+    "te": ["నా రేటింగ్ ఎంత?", "చెడ్డ రివ్యూలు చూపించు", "పోటీదారులు ఎవరు?"],
+    "kn": ["ನನ್ನ ರೇಟಿಂಗ್ ಎಷ್ಟು?", "ಕೆಟ್ಟ ವಿಮರ್ಶೆಗಳು ತೋರಿಸು", "ಪ್ರತಿಸ್ಪರ್ಧಿಗಳು ಯಾರು?"],
+}
+
+
+def _classify_intent(question: str, restaurant_name: str) -> str:
     q_low = (question or "").strip().lower()
     if any(k in q_low for k in _SMALL_TALK_NAME):
-        return _SMALL_TALK_REPLIES["name"].get(language, _SMALL_TALK_REPLIES["name"]["en"]).format(rest=restaurant_name)
+        return "small_talk_name"
     if any(k in q_low for k in _SMALL_TALK_PURPOSE):
-        return _SMALL_TALK_REPLIES["purpose"].get(language, _SMALL_TALK_REPLIES["purpose"]["en"]).format(rest=restaurant_name)
+        return "small_talk_purpose"
     if any(k in q_low for k in _SMALL_TALK_THANKS):
-        return _SMALL_TALK_REPLIES["thanks"].get(language, _SMALL_TALK_REPLIES["thanks"]["en"]).format(rest=restaurant_name)
+        return "small_talk_thanks"
     if q_low in _SMALL_TALK_GREET or any(
         re.search(rf"(^|\s){re.escape(g)}(\s|[!?.]|$)", q_low) for g in _SMALL_TALK_GREET if len(g) >= 2
     ):
-        return _SMALL_TALK_REPLIES["greet"].get(language, _SMALL_TALK_REPLIES["greet"]["en"]).format(rest=restaurant_name)
+        return "small_talk_greet"
+    if any(k in q_low for k in _SONG_KEYWORDS):
+        return "entertainment_song"
+    if any(k in q_low for k in _JOKE_KEYWORDS):
+        return "entertainment_joke"
+    if any(k in q_low for k in _POEM_STORY_KEYWORDS):
+        return "entertainment_poem"
     if _is_gibberish(question):
-        return _SMALL_TALK_REPLIES["unclear"].get(language, _SMALL_TALK_REPLIES["unclear"]["en"]).format(rest=restaurant_name)
+        return "unclear"
+    rest_tokens = [tok for tok in (restaurant_name or "").lower().split() if len(tok) >= 4]
+    if any(k in q_low for k in _ANALYTICS_KEYWORDS) or any(rt in q_low for rt in rest_tokens):
+        return "restaurant_analytics"
+    return "general_offtopic"
+
+
+def _match_non_analytics_intent(
+    question: str,
+    restaurant_name: str,
+    language: str,
+) -> Optional[tuple[str, List[str]]]:
+    intent = _classify_intent(question, restaurant_name)
+    chips = _SUGGESTION_CHIPS.get(language, _SUGGESTION_CHIPS["en"])
+    if intent == "small_talk_name":
+        return _SMALL_TALK_REPLIES["name"].get(language, _SMALL_TALK_REPLIES["name"]["en"]).format(rest=restaurant_name), chips
+    if intent == "small_talk_purpose":
+        return _SMALL_TALK_REPLIES["purpose"].get(language, _SMALL_TALK_REPLIES["purpose"]["en"]).format(rest=restaurant_name), chips
+    if intent == "small_talk_thanks":
+        return _SMALL_TALK_REPLIES["thanks"].get(language, _SMALL_TALK_REPLIES["thanks"]["en"]).format(rest=restaurant_name), chips
+    if intent == "small_talk_greet":
+        return _SMALL_TALK_REPLIES["greet"].get(language, _SMALL_TALK_REPLIES["greet"]["en"]).format(rest=restaurant_name), chips
+    if intent == "entertainment_song":
+        return _ENTERTAINMENT_REPLIES["song"].get(language, _ENTERTAINMENT_REPLIES["song"]["en"]).format(rest=restaurant_name), chips
+    if intent == "entertainment_joke":
+        return _ENTERTAINMENT_REPLIES["joke"].get(language, _ENTERTAINMENT_REPLIES["joke"]["en"]).format(rest=restaurant_name), chips
+    if intent == "entertainment_poem":
+        return _ENTERTAINMENT_REPLIES["poem"].get(language, _ENTERTAINMENT_REPLIES["poem"]["en"]).format(rest=restaurant_name), chips
+    if intent == "unclear":
+        return _SMALL_TALK_REPLIES["unclear"].get(language, _SMALL_TALK_REPLIES["unclear"]["en"]).format(rest=restaurant_name), chips
+    if intent == "general_offtopic":
+        return _GENERAL_OFFTOPIC_REPLIES.get(language, _GENERAL_OFFTOPIC_REPLIES["en"]).format(rest=restaurant_name), chips
     return None
 
 
@@ -474,8 +645,9 @@ def _execute_assistant_query(
     language: str = "en",
 ) -> AssistantQueryOut:
     language, script_style = _detect_question_language_and_style(question, language)
-    small_talk = _match_small_talk_or_gibberish(question, restaurant.short_name, language)
-    if small_talk:
+    non_analytics = _match_non_analytics_intent(question, restaurant.short_name, language)
+    if non_analytics:
+        reply_text, chips = non_analytics
         elapsed_ms = max(1, round((time.perf_counter() - t0) * 1000))
         return AssistantQueryOut(
             question=question,
@@ -486,10 +658,11 @@ def _execute_assistant_query(
             sections=[
                 AssistantSectionOut(
                     heading=_format_answer_heading(question, language=language, script_style=script_style),
-                    body=small_talk,
+                    body=reply_text,
                 )
             ],
             excerpts=[],
+            suggestions=chips,
         )
     norm_q = _normalize_question(question)
     cache_key = (restaurant.id, norm_q, language, script_style)
