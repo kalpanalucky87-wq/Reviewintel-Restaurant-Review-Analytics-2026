@@ -17,7 +17,7 @@ import {
 } from '../api/client';
 
 function SkeletonLine({ className = 'h-4 w-full' }) {
-  return <div className={`animate-pulse rounded bg-[var(--border-subtle)]/70 ${className}`} />;
+  return <div className={`ri-shimmer rounded bg-[var(--border-subtle)]/50 ${className}`} />;
 }
 
 function RestaurantHealthScoreCard({ totalReviews, avgRating, positivePct, loading }) {
@@ -75,6 +75,7 @@ function RestaurantHealthScoreCard({ totalReviews, avgRating, positivePct, loadi
                 strokeLinecap="round"
                 strokeDasharray={circumference}
                 strokeDashoffset={dashOffset}
+                className="ri-donut-ring"
               />
             )}
           </svg>
@@ -181,6 +182,7 @@ function SentimentDonutChart({ positivePct, neutralPct, negativePct, positiveCou
               strokeWidth="18"
               strokeDasharray={`${posLen} ${circumference}`}
               strokeDashoffset="0"
+              className="ri-donut-ring"
             />
           )}
           {neutralPct > 0 && (
@@ -193,6 +195,7 @@ function SentimentDonutChart({ positivePct, neutralPct, negativePct, positiveCou
               strokeWidth="18"
               strokeDasharray={`${neuLen} ${circumference}`}
               strokeDashoffset={-posLen}
+              className="ri-donut-ring"
             />
           )}
           {negativePct > 0 && (
@@ -205,6 +208,7 @@ function SentimentDonutChart({ positivePct, neutralPct, negativePct, positiveCou
               strokeWidth="18"
               strokeDasharray={`${negLen} ${circumference}`}
               strokeDashoffset={-(posLen + neuLen)}
+              className="ri-donut-ring"
             />
           )}
         </svg>
@@ -371,12 +375,12 @@ function SentimentTrendChart({ points = [], loading = false }) {
                 )}
                 <div className="flex items-end gap-1 h-[140px]">
                   <div
-                    className="w-3 sm:w-3.5 rounded-t transition-all duration-state-change"
+                    className="w-3 sm:w-3.5 rounded-t ri-bar-grow-y transition-all duration-state-change"
                     style={{ height: `${posH}px`, backgroundColor: STATUS_COLORS.green.hex }}
                     title={`${pt.month} Positive: ${pt.positive}`}
                   />
                   <div
-                    className="w-3 sm:w-3.5 rounded-t transition-all duration-state-change"
+                    className="w-3 sm:w-3.5 rounded-t ri-bar-grow-y transition-all duration-state-change"
                     style={{ height: `${negH}px`, backgroundColor: STATUS_COLORS.red.hex }}
                     title={`${pt.month} Negative: ${pt.negative}`}
                   />
@@ -429,6 +433,7 @@ function MiniSparkline({ values = [], color = 'var(--accent)' }) {
         strokeLinecap="round"
         strokeLinejoin="round"
         points={pts}
+        className="ri-line-draw"
         style={{ filter: `drop-shadow(0 0 4px ${color})` }}
       />
     </svg>

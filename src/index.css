@@ -840,6 +840,79 @@ html.dark .bh-dark-scope .text-\[var\(--text-secondary\)\] {
   /* Handled by GSAP page transitions in App.jsx; kept as fallback class */
 }
 
+@keyframes riShimmerSweep {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
+.ri-shimmer {
+  background: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0.04) 0%,
+    rgba(232, 176, 74, 0.14) 50%,
+    rgba(255, 255, 255, 0.04) 100%
+  );
+  background-size: 200% 100%;
+  animation: riShimmerSweep 1.5s ease-in-out infinite;
+}
+
+@keyframes riBarGrowY {
+  from {
+    transform: scaleY(0);
+    opacity: 0.4;
+  }
+  to {
+    transform: scaleY(1);
+    opacity: 1;
+  }
+}
+
+@keyframes riBarGrowX {
+  from {
+    transform: scaleX(0);
+    opacity: 0.4;
+  }
+  to {
+    transform: scaleX(1);
+    opacity: 1;
+  }
+}
+
+@keyframes riLineDraw {
+  from {
+    stroke-dashoffset: 1000;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.ri-bar-grow-y {
+  transform-origin: bottom center;
+  animation: riBarGrowY 520ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.ri-bar-grow-x {
+  transform-origin: left center;
+  animation: riBarGrowX 520ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.ri-line-draw {
+  stroke-dasharray: 1000;
+  stroke-dashoffset: 1000;
+  animation: riLineDraw 720ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.ri-donut-ring {
+  transition:
+    stroke-dashoffset 650ms cubic-bezier(0.22, 1, 0.36, 1),
+    stroke-dasharray 650ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
 @keyframes riCardFadeUp {
   from {
     opacity: 0;
@@ -887,6 +960,12 @@ svg circle,
   .ri-star-particle,
   .ri-route-enter,
   .ri-card-stagger > *,
+  .ri-shimmer,
+  .ri-bar-grow-y,
+  .ri-bar-grow-x,
+  .ri-line-draw,
+  .ri-donut-ring,
+  .ri-sidebar-pill,
   .ri-food-stage,
   .ri-steam-3d,
   .ri-badge-3d,

@@ -40,8 +40,21 @@ const SettingsPage = lazy(() => import('./pages/SettingsPage').then((m) => ({ de
 
 function PageLoader() {
   return (
-    <div className="ri-card p-8 text-center font-body text-body-md text-[var(--text-secondary)]">
-      Loading view...
+    <div className="ri-card p-6 sm:p-8 flex flex-col gap-4" role="status" aria-live="polite">
+      <div className="flex items-center gap-3">
+        <span className="w-2.5 h-2.5 rounded-full bg-[var(--accent-primary)] animate-pulse" />
+        <span className="font-label text-label-lg text-[var(--text-primary)]">
+          Analyzing restaurant reviews...
+        </span>
+        <span className="font-body text-body-sm text-[var(--text-secondary)]">
+          Generating insights
+        </span>
+      </div>
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <div className="h-20 rounded-xl ri-shimmer bg-[var(--border-subtle)]/40" />
+        <div className="h-20 rounded-xl ri-shimmer bg-[var(--border-subtle)]/40" />
+        <div className="h-20 rounded-xl ri-shimmer bg-[var(--border-subtle)]/40" />
+      </div>
     </div>
   );
 }
@@ -119,6 +132,28 @@ function SidebarNav({ activeView, restaurants, onNavigate, onCloseMobile }) {
 
   useLayoutEffect(() => {
     animateSidebarPill(pillRef.current, navRef.current, activeView, prevPosRef);
+  }, [activeView]);
+
+  useEffect(() => {
+    const navEl = navRef.current;
+    if (!navEl) return undefined;
+    const syncPos = () => {
+      const targetBtn = navEl.querySelector(`[data-nav-id="${activeView}"]`);
+      if (!targetBtn || !pillRef.current) return;
+      pillRef.current.style.top = `${targetBtn.offsetTop}px`;
+      pillRef.current.style.height = `${targetBtn.offsetHeight}px`;
+      prevPosRef.current = { top: targetBtn.offsetTop, height: targetBtn.offsetHeight };
+    };
+    let ro = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(syncPos);
+      ro.observe(navEl);
+    }
+    window.addEventListener('resize', syncPos);
+    return () => {
+      if (ro) ro.disconnect();
+      window.removeEventListener('resize', syncPos);
+    };
   }, [activeView]);
 
   return (
@@ -243,6 +278,7 @@ export default function App() {
   const [pendingOfferPrefill, setPendingOfferPrefill] = useState(null);
   const [refreshTick, setRefreshTick] = useState(0);
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const [refreshFeedback, setRefreshFeedback] = useState(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [displayLocation, setDisplayLocation] = useState(location);
   const pageContentRef = useRef(null);
@@ -562,14 +598,39 @@ export default function App() {
   const handleRefresh = async () => {
     if (isRefreshing) return;
     setIsRefreshing(true);
+    setRefreshFeedback({ type: 'loading', message: 'Analyzing restaurant reviews...' });
     try {
       await animatePageOut(pageContentRef.current);
-      await syncBackendSession(restaurantSearch);
-      setRefreshTick((t) => t + 1);
+      const ok = await syncBackendSession(restaurantSearch);
+      if (ok === false) {
+        animatePageIn(pageContentRef.current);
+        setRefreshFeedback({
+          type: 'error',
+          message: 'Could not reach server. Showing previous data.',
+        });
+      } else {
+        setRefreshTick((t) => t + 1);
+        setRefreshFeedback({
+          type: 'success',
+          message: 'Dashboard data refreshed',
+        });
+      }
+    } catch (err) {
+      animatePageIn(pageContentRef.current);
+      setRefreshFeedback({
+        type: 'error',
+        message: err?.message || 'Refresh failed. Showing previous data.',
+      });
     } finally {
       setIsRefreshing(false);
     }
   };
+
+  useEffect(() => {
+    if (!refreshFeedback || refreshFeedback.type === 'loading') return undefined;
+    const timer = setTimeout(() => setRefreshFeedback(null), 3200);
+    return () => clearTimeout(timer);
+  }, [refreshFeedback]);
 
   return (
     <div className="relative min-h-screen bg-[var(--bg-page)] text-[var(--text-primary)] flex">
@@ -623,6 +684,21 @@ export default function App() {
             </div>
 
             <div className="flex items-center gap-2.5 shrink-0">
+              {refreshFeedback && (
+                <span
+                  role="status"
+                  aria-live="polite"
+                  className={`hidden md:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-label border ${
+                    refreshFeedback.type === 'error'
+                      ? 'bg-[var(--sentiment-negative-bg)] text-[var(--sentiment-negative)] border-[var(--sentiment-negative)]/30'
+                      : refreshFeedback.type === 'success'
+                        ? 'bg-[var(--sentiment-positive-bg)] text-[var(--sentiment-positive)] border-[var(--sentiment-positive)]/30'
+                        : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)] border-[var(--border-subtle)]'
+                  }`}
+                >
+                  {refreshFeedback.message}
+                </span>
+              )}
               <button
                 type="button"
                 onClick={handleRefresh}
