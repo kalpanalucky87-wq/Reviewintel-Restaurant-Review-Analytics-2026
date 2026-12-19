@@ -123,7 +123,7 @@ app.include_router(engagement_router)
 def health_check(db: Session = Depends(get_db)) -> dict:
     """Verify FastAPI service, SQLite auth store, and Zomato PostgreSQL connectivity."""
     try:
-        db3e.execute(text("SELECT 1"))
+        db.execute(text("SELECT 1"))
         db_status = "connected"
     except Exception as exc:
         return {

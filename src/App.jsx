@@ -146,25 +146,35 @@ export default function App() {
       return false;
     }
     try {
-      const [me, apiRestaurants] = await Promise.all([
-        fetchMeApi(),
-        fetchRestaurantsApi(searchTerm),
-      ]);
+      const me = await fetchMeApi();
       setUser(me);
       setIsAuthenticated(true);
-      setAllRestaurants(apiRestaurants);
-      setRestaurants(apiRestaurants);
-      setRestaurantSearchNotice('');
-      if (apiRestaurants.length > 0) {
-        setRestaurantId((prev) =>
-          apiRestaurants.some((r) => r.id === prev) ? prev : apiRestaurants[0].id
-        );
-      } else {
+
+      try {
+        const apiRestaurants = await fetchRestaurantsApi(searchTerm);
+        setAllRestaurants(apiRestaurants);
+        setRestaurants(apiRestaurants);
+        setRestaurantSearchNotice('');
+        if (apiRestaurants.length > 0) {
+          setRestaurantId((prev) =>
+            apiRestaurants.some((r) => r.id === prev) ? prev : apiRestaurants[0].id
+          );
+        } else {
+          setRestaurantId('');
+        }
+      } catch (restErr) {
+        console.error('[Session] Failed to load /api/restaurants:', restErr);
+        setAllRestaurants([]);
+        setRestaurants([]);
         setRestaurantId('');
+        setRestaurantSearchNotice(
+          restErr?.message || 'Unable to load restaurants from backend database.'
+        );
       }
       return true;
     } catch (err) {
-      if (err.status === 401) {
+      console.error('[Auth] /api/auth/me failed:', err?.status, err?.message || err);
+      if (err?.status === 401) {
         clearStoredSession();
       }
       setIsAuthenticated(false);
@@ -362,6 +372,7 @@ export default function App() {
           <LoginPage
             onAuthenticated={async (authenticatedUser) => {
               setUser(authenticatedUser);
+              setIsAuthenticated(true);
               await syncBackendSession();
               routerNavigate('/dashboard', { replace: true });
             }}
