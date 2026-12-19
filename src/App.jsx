@@ -317,6 +317,12 @@ export default function App() {
     return () => cancelAnimationFrame(raf);
   }, [displayLocation.pathname, refreshTick]);
 
+  useEffect(() => {
+    if (!refreshFeedback || refreshFeedback.type === 'loading') return undefined;
+    const timer = setTimeout(() => setRefreshFeedback(null), 3200);
+    return () => clearTimeout(timer);
+  }, [refreshFeedback]);
+
   const syncBackendSession = useCallback(async (searchTerm = '') => {
     const token = getStoredToken();
     if (!token) {
@@ -626,12 +632,6 @@ export default function App() {
     }
   };
 
-  useEffect(() => {
-    if (!refreshFeedback || refreshFeedback.type === 'loading') return undefined;
-    const timer = setTimeout(() => setRefreshFeedback(null), 3200);
-    return () => clearTimeout(timer);
-  }, [refreshFeedback]);
-
   return (
     <div className="relative min-h-screen bg-[var(--bg-page)] text-[var(--text-primary)] flex">
       <ReviewsToInsightsBg intensity={activeView === 'dashboard' ? 'light' : 'faint'} />
@@ -886,17 +886,21 @@ export default function App() {
             path="/dashboard"
             element={
               <div className="flex flex-col gap-6">
-                <DashboardPage
-                  restaurant={activeRestaurant}
-                  summaryData={dashboardSummary}
-                  loading={loadingSummary}
-                  onNavigate={navigate}
-                  onInspectAspect={handleInspectAspect}
-                />
-                <SentimentAnalysisPage
-                  restaurantId={restaurantId}
-                  onInspectAspect={handleInspectAspect}
-                />
+                <SectionErrorBoundary name="Dashboard Overview">
+                  <DashboardPage
+                    restaurant={activeRestaurant}
+                    summaryData={dashboardSummary}
+                    loading={loadingSummary}
+                    onNavigate={navigate}
+                    onInspectAspect={handleInspectAspect}
+                  />
+                </SectionErrorBoundary>
+                <SectionErrorBoundary name="Sentiment Analysis">
+                  <SentimentAnalysisPage
+                    restaurantId={restaurantId}
+                    onInspectAspect={handleInspectAspect}
+                  />
+                </SectionErrorBoundary>
               </div>
             }
           />
