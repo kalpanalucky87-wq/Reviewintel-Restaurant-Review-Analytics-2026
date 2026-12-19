@@ -863,22 +863,18 @@ html.dark .bh-dark-scope .text-\[var\(--text-secondary\)\] {
 @keyframes riBarGrowY {
   from {
     transform: scaleY(0);
-    opacity: 0.4;
   }
   to {
     transform: scaleY(1);
-    opacity: 1;
   }
 }
 
 @keyframes riBarGrowX {
   from {
     transform: scaleX(0);
-    opacity: 0.4;
   }
   to {
     transform: scaleX(1);
-    opacity: 1;
   }
 }
 

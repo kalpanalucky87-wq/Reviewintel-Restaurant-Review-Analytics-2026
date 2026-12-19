@@ -637,12 +637,14 @@ export default function App() {
       <ReviewsToInsightsBg intensity={activeView === 'dashboard' ? 'light' : 'faint'} />
       {/* Desktop Left Sidebar */}
       <aside className="ri-sidebar relative z-10 hidden lg:flex lg:flex-col lg:w-64 lg:shrink-0 lg:sticky lg:top-3 lg:my-3 lg:ml-3 lg:h-[calc(100vh-1.5rem)] lg:rounded-2xl bg-[var(--bg-card)] border-r border-[var(--border-subtle)] overflow-hidden">
-        <SidebarNav
-          activeView={activeView}
-          restaurants={restaurants}
-          onNavigate={navigate}
-          onCloseMobile={() => setMobileMenuOpen(false)}
-        />
+        <SectionErrorBoundary name="Navigation Sidebar">
+          <SidebarNav
+            activeView={activeView}
+            restaurants={restaurants}
+            onNavigate={navigate}
+            onCloseMobile={() => setMobileMenuOpen(false)}
+          />
+        </SectionErrorBoundary>
       </aside>
 
       {/* Mobile Drawer Sidebar */}
@@ -653,12 +655,14 @@ export default function App() {
             onClick={() => setMobileMenuOpen(false)}
           />
           <aside className="ri-sidebar relative z-10 w-72 max-w-[82vw] h-full rounded-r-2xl bg-[var(--bg-card)] border-r border-[var(--border-subtle)] shadow-xl overflow-hidden">
-            <SidebarNav
-              activeView={activeView}
-              restaurants={restaurants}
-              onNavigate={navigate}
-              onCloseMobile={() => setMobileMenuOpen(false)}
-            />
+            <SectionErrorBoundary name="Mobile Navigation">
+              <SidebarNav
+                activeView={activeView}
+                restaurants={restaurants}
+                onNavigate={navigate}
+                onCloseMobile={() => setMobileMenuOpen(false)}
+              />
+            </SectionErrorBoundary>
           </aside>
         </div>
       )}
