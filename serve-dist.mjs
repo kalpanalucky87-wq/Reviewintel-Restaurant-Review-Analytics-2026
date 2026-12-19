@@ -23,6 +23,15 @@ const MIME = {
 
 const server = http.createServer((req, res) => {
   const reqPath = (req.url || '/').split('?')[0];
+  if (reqPath.startsWith('/api/')) {
+    res.writeHead(502, { 'Content-Type': 'application/json; charset=utf-8' });
+    res.end(
+      JSON.stringify({
+        detail: 'Backend API URL (VITE_API_URL) is not configured on the frontend.',
+      })
+    );
+    return;
+  }
   const safePath = path.normalize(reqPath).replace(/^(\.\.[/\\])+/, '');
   let filePath = path.join(DIST_DIR, safePath === '/' ? 'index.html' : safePath);
 

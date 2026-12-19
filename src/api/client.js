@@ -103,20 +103,37 @@ async function request(path, options = {}) {
     return null;
   }
 
-  const data = await response.json().catch(() => ({}));
+  const contentType = (response.headers.get('content-type') || '').toLowerCase();
+  if (contentType && !contentType.includes('application/json') && response.ok) {
+    const htmlErr = new Error(
+      'Server not reachable or VITE_API_URL is not configured.'
+    );
+    htmlErr.isNetworkError = true;
+    throw htmlErr;
+  }
+
+  const data = await response.json().catch(() => null);
   if (!response.ok) {
     const detail =
-      response.status === 409 && !data.detail
+      response.status === 409 && !data?.detail
         ? 'Email already registered.'
-        : data.detail || `Request failed (${response.status})`;
+        : data?.detail || `Request failed (${response.status})`;
     const apiErr = new Error(detail);
     apiErr.status = response.status;
     throw apiErr;
+  }
+  if (!data || typeof data !== 'object') {
+    const emptyErr = new Error('Server not reachable (empty or invalid response).');
+    emptyErr.isNetworkError = true;
+    throw emptyErr;
   }
   return data;
 }
 
 export function normalizeUser(apiUser) {
+  if (!apiUser || typeof apiUser !== 'object') {
+    return null;
+  }
   return {
     id: apiUser.id,
     fullName: apiUser.full_name,
@@ -152,7 +169,10 @@ export async function loginApi(email, password) {
     method: 'POST',
     body: JSON.stringify({ email, password }),
   });
-  const user = normalizeUser(res.user);
+  const user = normalizeUser(res?.user);
+  if (!res?.access_token || !user || !user.id) {
+    throw new Error('Server not reachable. Please check backend connection and try again.');
+  }
   setStoredSession(res.access_token, user);
   return { token: res.access_token, user };
 }
@@ -160,7 +180,7 @@ export async function loginApi(email, password) {
 export async function registerApi(payload) {
   const res = await request('/api/auth/register', {
     method: 'POST',
-    timeoutMs: 10000,
+    timeoutMs: 15000,
     body: JSON.stringify({
       full_name: payload.fullName,
       restaurant_name: payload.restaurantName,
@@ -169,7 +189,10 @@ export async function registerApi(payload) {
       region: payload.region || 'Bangalore, IN',
     }),
   });
-  const user = normalizeUser(res.user);
+  const user = normalizeUser(res?.user);
+  if (!res?.access_token || !user || !user.id) {
+    throw new Error('Server not reachable. Please check backend connection and try again.');
+  }
   setStoredSession(res.access_token, user);
   return { token: res.access_token, user };
 }
