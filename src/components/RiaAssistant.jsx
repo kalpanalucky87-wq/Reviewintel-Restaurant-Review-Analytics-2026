@@ -577,11 +577,11 @@ export function RiaAssistant({
   const recognitionRef = useRef(null);
   const fromMicRef = useRef(false);
   const [isSpeaking, setIsSpeaking] = useState(false);
-  const [messages, setMessages] = useState([
+  const [messages, setMessages] = useState(() => [
     {
       id: 'welcome',
       role: 'assistant',
-      text: WELCOME_MESSAGE,
+      text: userName ? t.greetingWithName(userName) : t.welcome,
       quotes: [],
     },
   ]);
@@ -641,19 +641,13 @@ export function RiaAssistant({
     }
 
     setShowGreeting(true);
+    const currentT = getKalpanaStrings(lang);
     setMessages((prev) =>
       prev.map((m) =>
         m.id === 'welcome'
           ? {
               ...m,
-              text:
-                lang === 'kn'
-                  ? userName
-                    ? `ನಮಸ್ಕಾರ ${userName}! ನಾನು ಕಲ್ಪನಾ. ನಿಮ್ಮ ರೆಸ್ಟೋರೆಂಟ್ ಬಗ್ಗೆ ನಾನು ಹೇಗೆ ಸಹಾಯ ಮಾಡಲಿ?`
-                    : WELCOME_MESSAGE_KN
-                  : userName
-                  ? `Hi ${userName}! I'm Kalpana. How can I help you with your restaurant today?`
-                  : WELCOME_MESSAGE,
+              text: userName ? currentT.greetingWithName(userName) : currentT.welcome,
             }
           : m
       )
