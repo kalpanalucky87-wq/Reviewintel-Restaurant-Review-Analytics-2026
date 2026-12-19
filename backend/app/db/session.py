@@ -17,6 +17,9 @@ def _resolve_database_url() -> str:
         db_path = Path(db_path_str)
         if db_path_str.endswith(("/", "\\")) or db_path.is_dir() or not db_path.suffix:
             db_path = db_path / "reviewintel.db"
+        elif db_path.name == "users.db":
+            # Keep auth_store's users.db separate from SQLAlchemy's restaurant/analytics DB on the same Volume.
+            db_path = db_path.parent / "reviewintel.db"
         db_path.parent.mkdir(parents=True, exist_ok=True)
         return f"sqlite:///{db_path.as_posix()}"
 

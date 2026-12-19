@@ -59,13 +59,8 @@ def _run_startup_seed() -> None:
 
     Base.metadata.create_all(bind=engine)
     with SessionLocal() as db:
-        zomato_count = (
-            db.scalar(
-                select(func.count(Restaurant.id)).where(Restaurant.slug.like("zomato-%"))
-            )
-            or 0
-        )
-        if zomato_count == 0:
+        existing_count = db.scalar(select(func.count(Restaurant.id))) or 0
+        if existing_count == 0:
             seed_database(db)
 
 

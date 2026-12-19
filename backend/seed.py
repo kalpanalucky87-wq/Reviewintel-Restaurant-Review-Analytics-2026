@@ -1,5 +1,13 @@
-"""Idempotent seed script for ReviewIntel local PostgreSQL database."""
-from datetime import date
+"""Idempotent CSV-driven seed script for ReviewIntel (SQLite / PostgreSQL)."""
+
+from __future__ import annotations
+
+import csv
+import hashlib
+import json
+from datetime import date, timedelta
+from pathlib import Path
+from typing import Dict, List
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -7,105 +15,318 @@ from sqlalchemy.orm import Session
 from app.core.security import hash_password
 from app.db.session import SessionLocal
 from app.models import Restaurant, Review, ReviewRating, User
+from app.models.ambience import AmbienceSuggestion
+from app.models.engagement import RestaurantOffer
+from app.models.health import (
+    BusinessActionTask,
+    BusinessAssumptionState,
+    BusinessChecklistItem,
+)
+from app.models.menu import MenuDishIdea, MenuItem, ReviewDishExtraction
+from app.services.nlp_sentiment import analyze_review_sentiment
 
-SEED_REVIEWS = [
-    ("R-1284", "harbor-hearth", "Wood-fired sea bass was outstanding and our server Maya checked on us without hovering.", 5.0, "Positive", ["Food Quality", "Staff Behaviour"], "Verified", date(2026, 11, 30)),
-    ("R-1283", "harbor-hearth", "Waited 38 minutes past our 7:30 PM reservation; truffle pasta arrived lukewarm.", 2.0, "Negative", ["Waiting Time", "Taste"], "Verified", date(2026, 11, 29)),
-    ("R-1282", "harbor-hearth", "Lovely patio lighting and spotless restrooms, though cocktails feel slightly pricey for the portion.", 3.5, "Neutral", ["Ambience", "Cleanliness", "Price"], "Verified", date(2026, 11, 28)),
-    ("R-1281", "harbor-hearth", "Delivery order arrived 20 minutes late and the soup container leaked inside the paper bag.", 2.0, "Negative", ["Delivery", "Waiting Time"], "Verified", date(2026, 11, 27)),
-    ("R-1280", "harbor-hearth", "Best sourdough focaccia in Seattle. Warm hospitality from the host stand to dessert.", 5.0, "Positive", ["Taste", "Staff Behaviour"], "Verified", date(2026, 11, 26)),
-    ("R-1279", "harbor-hearth", "Charred octopus and roasted heirloom carrots were memorable; dining room noise stayed comfortable.", 5.0, "Positive", ["Food Quality", "Ambience"], "Verified", date(2026, 11, 25)),
-    ("R-1278", "harbor-hearth", "Saturday 8 PM table took 42 minutes even with a confirmed booking, though the staff apologized sincerely.", 2.5, "Negative", ["Waiting Time", "Staff Behaviour"], "Verified", date(2026, 11, 23)),
-    ("R-1277", "harbor-hearth", "Takeout risotto was packed neatly in a vented box and arrived steaming hot.", 4.5, "Positive", ["Delivery", "Food Quality"], "Verified", date(2026, 11, 22)),
-    ("R-1276", "harbor-hearth", "Spotless open kitchen and crisp linen service, but $19 for a mocktail felt steep.", 3.5, "Neutral", ["Cleanliness", "Price"], "Verified", date(2026, 11, 20)),
-    ("R-1275", "harbor-hearth", "Cedar-plank salmon was cooked medium-rare as requested and the lemon beurre blanc was bright.", 5.0, "Positive", ["Food Quality", "Taste"], "Verified", date(2026, 11, 18)),
-    ("R-1274", "harbor-hearth", "Courier handed over a tilted bag; braised short rib jus spilled onto the bread box.", 2.0, "Negative", ["Delivery"], "Verified", date(2026, 10, 17)),
-    ("R-1273", "harbor-hearth", "Friday night hostess kept us updated every ten minutes and offered complimentary sparkling water.", 4.0, "Positive", ["Staff Behaviour", "Waiting Time"], "Verified", date(2026, 10, 15)),
-    ("R-1272", "harbor-hearth", "House-made tagliatelle had rich wild mushroom flavor and generous portions for the price.", 5.0, "Positive", ["Taste", "Price", "Food Quality"], "Verified", date(2026, 9, 13)),
-    ("R-1271", "harbor-hearth", "Restrooms and bar counter were gleaming even during the late Friday dinner rush.", 4.5, "Positive", ["Cleanliness", "Ambience"], "Verified", date(2026, 8, 11)),
-    ("R-1270", "harbor-hearth", "Waited 30 minutes for brunch seating and then another 25 minutes for cold brew and eggs.", 2.0, "Negative", ["Waiting Time"], "Verified", date(2026, 7, 9)),
-    ("R-1269", "harbor-hearth", "Summer heirloom tomato salad and grilled prawns tasted remarkably fresh.", 5.0, "Positive", ["Food Quality", "Taste"], "Verified", date(2026, 6, 18)),
-    ("R-1104", "harbor-hearth", "Great food great service best place ever visited five stars!", 5.0, "Positive", ["Food Quality", "Staff Behaviour"], "Pending Review", date(2026, 10, 14)),
-    ("R-1098", "harbor-hearth", "Amazing experience, will definitely come back with friends soon.", 5.0, "Positive", ["Ambience", "Staff Behaviour"], "Pending Review", date(2026, 10, 12)),
-    ("R-2104", "harbor-hearth-ballard", "Ballard patio firepits are cozy and the smoked trout dip is a standout.", 5.0, "Positive", ["Ambience", "Taste"], "Verified", date(2026, 11, 24)),
-    ("R-2103", "harbor-hearth-ballard", "Street parking was tricky and takeout clams cooled down during delivery.", 2.5, "Negative", ["Delivery", "Waiting Time"], "Verified", date(2026, 11, 14)),
-]
+SEED_CSV_PATH = Path(__file__).resolve().parent / "seed_data" / "zomato_bangalore_seed.csv"
+
+
+def _infer_cuisine(cuisines_str: str) -> str:
+    low = (cuisines_str or "").lower()
+    if "south indian" in low:
+        return "South Indian"
+    if "north indian" in low or "mughlai" in low or "biryani" in low:
+        return "North Indian"
+    if "chinese" in low or "asian" in low or "thai" in low:
+        return "Asian"
+    if "italian" in low or "pizza" in low or "pasta" in low:
+        return "Italian"
+    if "continental" in low or "burger" in low or "american" in low:
+        return "Continental"
+    if "dessert" in low or "bakery" in low or "ice cream" in low:
+        return "Desserts"
+    return "Other"
+
+
+def _seed_offers_and_health(db: Session, restaurants: List[Restaurant]) -> None:
+    """Seed offers, recommendations/ideas, ambience, and business health for primary restaurants."""
+    today = date.today()
+    primary = next((r for r in restaurants if r.id == 609), restaurants[0] if restaurants else None)
+    if not primary:
+        return
+
+    # Offers for top 3 restaurants
+    for idx, rest in enumerate(restaurants[:3]):
+        existing_offer = db.scalar(
+            select(RestaurantOffer).where(RestaurantOffer.restaurant_id == rest.id)
+        )
+        if not existing_offer:
+            db.add(
+                RestaurantOffer(
+                    restaurant_id=rest.id,
+                    title=f"Weekday Signature Combo at {rest.short_name}",
+                    description="Complimentary filter coffee or beverage with signature breakfast & lunch combos.",
+                    price_or_discount="15% OFF",
+                    festival_name="Bangalore Foodie Week",
+                    start_date=today - timedelta(days=7),
+                    end_date=today + timedelta(days=21 + idx * 7),
+                    terms="Valid Mon-Fri 11 AM - 4 PM on dine-in orders.",
+                    is_paused=False,
+                )
+            )
+
+    # MenuDishIdea recommendations
+    existing_idea = db.scalar(
+        select(MenuDishIdea).where(MenuDishIdea.restaurant_id == primary.id)
+    )
+    if not existing_idea:
+        db.add_all(
+            [
+                MenuDishIdea(
+                    restaurant_id=primary.id,
+                    request_key="crispy-ghee-roast-dosa",
+                    title="Introduce Mini Ghee Roast Tiffin Platter",
+                    request_type="New Dish",
+                    dish_name="Ghee Roast Dosa",
+                    direction="Add morning combo",
+                    notes="Frequently praised in breakfast reviews; bundle with filter coffee.",
+                    support_count=14,
+                ),
+                MenuDishIdea(
+                    restaurant_id=primary.id,
+                    request_key="faster-weekend-parcel",
+                    title="Dedicated Express Counter for Takeaway & Coffee",
+                    request_type="Service Improvement",
+                    dish_name="Filter Coffee",
+                    direction="Reduce wait time",
+                    notes="Customers mention weekend seating & parcel wait times.",
+                    support_count=9,
+                ),
+            ]
+        )
+
+    # Business Health Advisor: Action Tasks, Assumptions, Checklist
+    existing_task = db.scalar(
+        select(BusinessActionTask).where(BusinessActionTask.restaurant_id == primary.id)
+    )
+    if not existing_task:
+        db.add_all(
+            [
+                BusinessActionTask(
+                    restaurant_id=primary.id,
+                    owner_email="owner@reviewintel.in",
+                    title="Add express parcel & coffee counter during 8-11 AM peak",
+                    linked_risk="Peak-Hour Wait Time",
+                    linked_suggestion="Separate dine-in and takeaway queues on weekends.",
+                    assigned_to="Floor Manager",
+                    due_date=today + timedelta(days=7),
+                    priority="High",
+                    status="In progress",
+                    notes="Track weekend takeaway turnaround under 10 minutes.",
+                    review_ids=[],
+                ),
+                BusinessActionTask(
+                    restaurant_id=primary.id,
+                    owner_email="owner@reviewintel.in",
+                    title="Standardize kitchen hygiene & table-turn checklist",
+                    linked_risk="Cleanliness & Table Turnover",
+                    linked_suggestion="Run 30-minute dining area wipe-down checks during rush.",
+                    assigned_to="Owner",
+                    due_date=today + timedelta(days=14),
+                    priority="Medium",
+                    status="To do",
+                    notes="Address cleanliness mentions in mid-rating reviews.",
+                    review_ids=[],
+                ),
+            ]
+        )
+
+    existing_assumption = db.scalar(
+        select(BusinessAssumptionState).where(
+            BusinessAssumptionState.restaurant_id == primary.id
+        )
+    )
+    if not existing_assumption:
+        db.add(
+            BusinessAssumptionState(
+                restaurant_id=primary.id,
+                assumption_key="breakfast-rush-bottleneck",
+                owner_verdict="Correct",
+                owner_note="Verified: 8:30-10:30 AM Saturday/Sunday sees highest wait complaints.",
+            )
+        )
+
+    existing_check = db.scalar(
+        select(BusinessChecklistItem).where(
+            BusinessChecklistItem.restaurant_id == primary.id
+        )
+    )
+    if not existing_check:
+        db.add_all(
+            [
+                BusinessChecklistItem(
+                    restaurant_id=primary.id,
+                    item_key="weekly-hygiene-audit",
+                    label="Complete weekly kitchen & dining hygiene audit",
+                    is_checked=True,
+                ),
+                BusinessChecklistItem(
+                    restaurant_id=primary.id,
+                    item_key="reply-negative-reviews",
+                    label="Respond to all new <3 star customer reviews",
+                    is_checked=False,
+                ),
+            ]
+        )
+
+    # Ambience suggestion
+    existing_amb = db.scalar(
+        select(AmbienceSuggestion).where(AmbienceSuggestion.restaurant_id == primary.id)
+    )
+    if not existing_amb:
+        db.add(
+            AmbienceSuggestion(
+                restaurant_id=primary.id,
+                title="Add numbered token display & shaded waiting bench",
+                suggestion_text="Weekend morning crowd spills near the entrance counter; add a token display and shaded seating.",
+                area_or_aspect="Seating & Queue Area",
+                review_ids=[],
+                status="To do",
+            )
+        )
 
 
 def seed_database(db: Session) -> None:
-    """Seed initial owner, restaurants, reviews, and review ratings if missing."""
+    """Seed restaurants, reviews, sentiment, menu items, offers, and health from CSV."""
     user = db.scalar(select(User).where(User.email == "elena@harborhearth.com"))
     if not user:
         user = User(
-            full_name="Elena Vance",
-            initials="EV",
+            full_name="Restaurant Owner",
+            initials="RO",
             email="elena@harborhearth.com",
             hashed_password=hash_password("demo-password-2026"),
-            region="Seattle, WA",
+            region="Bangalore, IN",
         )
         db.add(user)
         db.flush()
 
-    restaurants_by_slug = {}
-    for slug, name, short_name, region in [
-        ("harbor-hearth", "Harbor & Hearth Bistro", "Harbor & Hearth", "Seattle, WA"),
-        ("harbor-hearth-ballard", "Harbor & Hearth — Ballard", "Ballard Annex", "Seattle, WA"),
-        ("zomato-609", "Mane Thindi", "Mane Thindi", "Bangalore"),
-        ("zomato-4", "Biriyani Nights (New BEL Road)", "Biriyani Nights", "Bangalore"),
-        ("zomato-21", "Truffles (Koramangala 5th Block)", "Truffles", "Bangalore"),
-    ]:
-        rest = db.scalar(select(Restaurant).where(Restaurant.slug == slug))
-        if not rest:
-            rest = Restaurant(
-                slug=slug,
-                owner_id=user.id,
-                name=name,
-                short_name=short_name,
-                region=region,
-            )
-            db.add(rest)
-            db.flush()
-        restaurants_by_slug[slug] = rest
+    if not SEED_CSV_PATH.exists():
+        raise FileNotFoundError(f"Seed CSV not found at {SEED_CSV_PATH}")
 
-    zomato_seed_reviews = [
-        ("Z-60901", "zomato-609", "Crispy masala dosa and filter coffee were awesome, quick morning service.", 5.0, "Positive", ["Food Quality", "Taste", "Staff Behaviour"], "Verified", date(2026, 11, 28)),
-        ("Z-60902", "zomato-609", "Idli vada combo was fresh and hot, sambar tasted slightly sweet.", 4.0, "Positive", ["Taste", "Food Quality"], "Verified", date(2026, 11, 22)),
-        ("Z-60903", "zomato-609", "Good South Indian breakfast spot in Bangalore, seating gets crowded on weekends.", 4.0, "Positive", ["Food Quality", "Waiting Time"], "Verified", date(2026, 11, 15)),
-        ("Z-60904", "zomato-609", "Tables needed faster cleaning during peak hours though dosa was tasty.", 3.0, "Neutral", ["Cleanliness", "Taste"], "Verified", date(2026, 10, 29)),
-        ("Z-60905", "zomato-609", "Filter coffee was lukewarm and waited 25 minutes for parcel.", 2.0, "Negative", ["Waiting Time", "Taste"], "Verified", date(2026, 10, 12)),
-        ("Z-40001", "zomato-4", "Chicken biryani and kabab combo were flavorful and generous portions.", 4.5, "Positive", ["Food Quality", "Taste"], "Verified", date(2026, 11, 26)),
-        ("Z-40002", "zomato-4", "Delivery took 50 minutes and biryani arrived cold.", 2.0, "Negative", ["Delivery", "Waiting Time"], "Verified", date(2026, 11, 18)),
-        ("Z-40003", "zomato-4", "Good late night biryani option on New BEL Road.", 4.0, "Positive", ["Food Quality", "Price"], "Verified", date(2026, 10, 20)),
-        ("Z-21001", "zomato-21", "All American cheese burger and ferrero rocher shake are unbeatable!", 5.0, "Positive", ["Food Quality", "Taste"], "Verified", date(2026, 11, 29)),
-        ("Z-21002", "zomato-21", "Long queue outside on Friday evening, but staff managed it politely.", 3.5, "Neutral", ["Waiting Time", "Staff Behaviour"], "Verified", date(2026, 11, 10)),
-    ]
+    seeded_restaurants: List[Restaurant] = []
+    today = date.today()
 
-    for code, slug, text, rating, sentiment, aspects, q_status, rev_date in SEED_REVIEWS + zomato_seed_reviews:
-        existing = db.scalar(select(Review).where(Review.review_code == code))
-        if existing:
-            continue
-        review = Review(
-            review_code=code,
-            restaurant_id=restaurants_by_slug[slug].id,
-            review_text=text,
-            sentiment=sentiment,
-            aspects=aspects,
-            quality_status=q_status,
-            review_date=rev_date,
-        )
-        db.add(review)
-        db.flush()
-        db.add(
-            ReviewRating(
-                review_id=review.id,
-                overall_rating=rating,
-                food_score=rating if ("Food Quality" in aspects or "Taste" in aspects) else None,
-                service_score=rating if "Staff Behaviour" in aspects else None,
-                cleanliness_score=rating if "Cleanliness" in aspects else None,
-                wait_time_score=rating if "Waiting Time" in aspects else None,
-            )
-        )
+    with SEED_CSV_PATH.open("r", encoding="utf-8", newline="") as f:
+        reader = csv.DictReader(f)
+        for row in reader:
+            rid = int(row["restaurant_id"])
+            slug = f"zomato-{rid}"
+            name = (row.get("name") or f"Restaurant {rid}").strip()[:160]
+            location = (row.get("location") or "Bangalore").strip()[:120]
+            cuisines = (row.get("cuisines") or "").strip()
+            cuisine_tag = _infer_cuisine(cuisines)
 
+            rest = db.scalar(select(Restaurant).where(Restaurant.slug == slug))
+            if not rest:
+                rest = Restaurant(
+                    id=rid,
+                    slug=slug,
+                    owner_id=user.id,
+                    name=name,
+                    short_name=name[:80],
+                    region=location,
+                )
+                db.add(rest)
+                db.flush()
+            seeded_restaurants.append(rest)
+
+            # Seed MenuItems from dish_liked
+            dishes = [
+                d.strip()[:140]
+                for d in (row.get("dish_liked") or "").split(",")
+                if d.strip()
+            ]
+            dish_map: Dict[str, str] = {}
+            for dish in dishes[:12]:
+                dish_map[dish.lower()] = dish
+                existing_item = db.scalar(
+                    select(MenuItem).where(
+                        MenuItem.restaurant_id == rest.id,
+                        MenuItem.canonical_name == dish,
+                    )
+                )
+                if not existing_item:
+                    db.add(
+                        MenuItem(
+                            restaurant_id=rest.id,
+                            canonical_name=dish,
+                            cuisine=cuisine_tag,
+                            source="structured_menu",
+                            is_hidden=False,
+                            aliases=[dish.lower()],
+                        )
+                    )
+
+            # Seed Reviews, Sentiment, Ratings, and Dish Extractions
+            try:
+                reviews_data = json.loads(row.get("reviews_json") or "[]")
+            except json.JSONDecodeError:
+                reviews_data = []
+
+            for idx, rev in enumerate(reviews_data):
+                code = f"Z-{rid}-{idx + 1:03d}"
+                if db.scalar(select(Review).where(Review.review_code == code)):
+                    continue
+                text = (rev.get("text") or "").strip()
+                if not text:
+                    continue
+                rating = float(rev.get("rating") or 3.5)
+                rating = max(1.0, min(5.0, rating))
+                nlp = analyze_review_sentiment(text, rating)
+                sentiment = nlp["sentiment"]
+                aspects = nlp["aspects"]
+                rev_date = today - timedelta(days=(idx * 4) % 180)
+                content_hash = hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
+
+                review = Review(
+                    review_code=code,
+                    restaurant_id=rest.id,
+                    review_text=text,
+                    sentiment=sentiment,
+                    aspects=aspects,
+                    quality_status="Verified",
+                    review_date=rev_date,
+                )
+                db.add(review)
+                db.flush()
+
+                db.add(
+                    ReviewRating(
+                        review_id=review.id,
+                        overall_rating=rating,
+                        food_score=rating if ("Food Quality" in aspects or "Taste" in aspects) else None,
+                        service_score=rating if "Staff Behaviour" in aspects else None,
+                        cleanliness_score=rating if "Cleanliness" in aspects else None,
+                        wait_time_score=rating if "Waiting Time" in aspects else None,
+                    )
+                )
+
+                low_text = text.lower()
+                for dish_low, canonical in dish_map.items():
+                    if dish_low in low_text:
+                        db.add(
+                            ReviewDishExtraction(
+                                restaurant_id=rest.id,
+                                review_id=review.id,
+                                canonical_dish=canonical,
+                                matched_text=canonical,
+                                cuisine=cuisine_tag,
+                                sentiment=sentiment,
+                                confidence=0.85,
+                                attributes={"source": "csv_seed"},
+                                content_hash=content_hash,
+                                model_version="seed-v1",
+                            )
+                        )
+
+    _seed_offers_and_health(db, seeded_restaurants)
     db.commit()
 
 
