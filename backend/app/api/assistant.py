@@ -117,7 +117,7 @@ def _format_answer_heading(question: str, language: str = "en", script_style: st
 
 class AssistantQueryIn(BaseModel):
     restaurant_id: Optional[int] = None
-    question: str = Field(..., min_length=2, max_length=1000)
+    question: str = Field(..., min_length=1, max_length=1000)
     language: str = Field(default="en", pattern="^(en|ta|hi|te|kn|auto)$")
 
 
@@ -365,6 +365,107 @@ def _resolve_restaurant(
     )
 
 
+_SMALL_TALK_NAME = (
+    "your name", "who are you", "what's your name", "whats your name",
+    "பெயர்", "peyar", "peru", "naam", "नाम", "పేరు", "ಹೆಸರು", "hesaru",
+)
+_SMALL_TALK_PURPOSE = (
+    "why are you here", "what do you do", "what can you do", "how can you help",
+    "என்ன செய்வ", "உதவி", "காரணம்", "क्यों", "क्या कर", "मदद", "ఎందుకు", "ఏమి చేయ", "ಸಹಾಯ", "ಯಾಕೆ", "enu maad",
+)
+_SMALL_TALK_GREET = (
+    "hi", "hello", "hey", "vanakkam", "வணக்கம்", "namaste", "नमस्ते",
+    "namaskaram", "నమస్కారం", "namaskara", "ನಮಸ್ಕಾರ", "how are you",
+    "எப்படி இருக்க", "eppadi irukke", "kaise ho", "कैसे हो", "ela unnavu", "ఎలా ఉన్నావు", "hegiddiya", "ಹೇಗಿದ್ದೀಯಾ",
+)
+_SMALL_TALK_THANKS = (
+    "thanks", "thank you", "nandri", "நன்றி", "dhanyavaad", "धन्यवाद", "shukriya",
+    "dhanyavaadalu", "ధన్యవాదాలు", "dhanyavaadagalu", "ಧನ್ಯವಾದ",
+)
+
+_SMALL_TALK_REPLIES: Dict[str, Dict[str, str]] = {
+    "name": {
+        "en": "I'm Kalpana, your friendly ReviewIntel restaurant analytics assistant! Ask me anything about {rest}'s ratings, reviews, or competitors. ✨",
+        "ta": "என் பெயர் கல்பனா! நான் ReviewIntel-இன் உணவக பகுப்பாய்வு உதவியாளர். {rest} பற்றிய மதிப்பீடுகள், விமர்சனங்கள் மற்றும் போட்டியாளர்கள் பற்றி எதுவும் கேளுங்கள். ✨",
+        "hi": "मेरा नाम कल्पना है! मैं ReviewIntel की आपकी रेस्टोरेंट एनालिटिक्स असिस्टेंट हूँ। {rest} की रेटिंग, रिव्यू या प्रतिस्पर्धियों के बारे में कुछ भी पूछें। ✨",
+        "te": "నా పేరు కల్పన! నేను ReviewIntel రెస్టారెంట్ అనలిటిక్స్ అసిస్టెంట్‌ను. {rest} రేటింగ్‌లు, రివ్యూలు లేదా పోటీదారుల గురించి ఏదైనా అడగండి. ✨",
+        "kn": "ನನ್ನ ಹೆಸರು ಕಲ್ಪನಾ! ನಾನು ReviewIntel ನ ರೆಸ್ಟೋರೆಂಟ್ ಅನಾಲಿಟಿಕ್ಸ್ ಸಹಾಯಕಿ. {rest} ಬಗ್ಗೆ ರೇಟಿಂಗ್, ವಿಮರ್ಶೆಗಳು ಅಥವಾ ಪ್ರತಿಸ್ಪರ್ಧಿಗಳ ಕುರಿತು ಏನನ್ನಾದರೂ ಕೇಳಿ. ✨",
+    },
+    "purpose": {
+        "en": "I'm here to help you grow {rest}! I turn your real customer reviews into clear insights on ratings, complaints, menu favorites, offers, and local competitors. 🌟",
+        "ta": "{rest} உணவகத்தை வளர்க்க உதவவே நான் இங்கே இருக்கிறேன்! வாடிக்கையாளர் மதிப்புரைகளிலிருந்து மதிப்பீடுகள், புகார்கள், சலுகைகள் மற்றும் போட்டியாளர் தகவல்களை எளிதாகத் தருவேன். 🌟",
+        "hi": "मैं {rest} को आगे बढ़ाने में आपकी मदद करने के लिए यहाँ हूँ! मैं ग्राहकों के रिव्यू से रेटिंग, शिकायतें, ऑफर और प्रतिस्पर्धियों की सटीक जानकारी देती हूँ। 🌟",
+        "te": "{rest} ను అభివృద్ధి చేయడంలో మీకు సహాయం చేయడానికే నేను ఇక్కడ ఉన్నాను! కస్టమర్ రివ్యూల నుండి రేటింగ్‌లు, ఫిర్యాదులు, ఆఫర్లు మరియు పోటీదారుల వివరాలను స్పష్టంగా అందిస్తాను. 🌟",
+        "kn": "{rest} ಅನ್ನು ಬೆಳೆಸಲು ನಿಮಗೆ ಸಹಾಯ ಮಾಡಲೆಂದೇ ನಾನು ಇಲ್ಲಿದ್ದೇನೆ! ಗ್ರಾಹಕರ ವಿಮರ್ಶೆಗಳಿಂದ ರೇಟಿಂಗ್, ದೂರುಗಳು, ಆಫರ್‌ಗಳು ಮತ್ತು ಪ್ರತಿಸ್ಪರ್ಧಿಗಳ ಸ್ಪಷ್ಟ ಮಾಹಿತಿಯನ್ನು ನೀಡುತ್ತೇನೆ. 🌟",
+    },
+    "greet": {
+        "en": "Hello! I'm doing great and ready to help with {rest}. What would you like to check today—ratings, reviews, or competitors? 😊",
+        "ta": "வணக்கம்! நான் நலமாக இருக்கிறேன். {rest} பற்றிய மதிப்பீடு, விமர்சனங்கள் அல்லது போட்டியாளர்கள் எதைப் பார்க்க விரும்புகிறீர்கள்? 😊",
+        "hi": "नमस्ते! मैं बिल्कुल ठीक हूँ और {rest} के लिए तैयार हूँ। आज आप रेटिंग, रिव्यू या प्रतिस्पर्धियों में से क्या देखना चाहेंगे? 😊",
+        "te": "నమస్కారం! నేను చాలా బాగున్నాను. {rest} రేటింగ్‌లు, రివ్యూలు లేదా పోటీదారులలో ఈరోజు ఏది చూడాలనుకుంటున్నారు? 😊",
+        "kn": "ನಮಸ್ಕಾರ! ನಾನು ಚೆನ್ನಾಗಿದ್ದೇನೆ. {rest} ರೇಟಿಂಗ್, ವಿಮರ್ಶೆಗಳು ಅಥವಾ ಪ್ರತಿಸ್ಪರ್ಧಿಗಳಲ್ಲಿ ಇಂದು ಏನನ್ನು ನೋಡಲು ಇಷ್ಟಪಡುತ್ತೀರಿ? 😊",
+    },
+    "thanks": {
+        "en": "You're very welcome! Let me know anytime you want fresh insights for {rest}. 💛",
+        "ta": "மிக்க நன்றி! {rest} பற்றிய புதிய தகவல்கள் எப்போது வேண்டுமானாலும் என்னிடம் கேளுங்கள். 💛",
+        "hi": "आपका बहुत स्वागत है! {rest} के लिए जब भी नई जानकारी चाहिए हो, बेझिझक पूछें। 💛",
+        "te": "మీకు ధన్యవాదాలు! {rest} గురించి ఎప్పుడు కొత్త వివరాలు కావాలన్నా నన్ను అడగండి. 💛",
+        "kn": "ತುಂಬಾ ಧನ್ಯವಾದಗಳು! {rest} ಬಗ್ಗೆ ಯಾವುದೇ ಹೊಸ ಮಾಹಿತಿ ಬೇಕಾದರೂ ನನ್ನನ್ನು ಕೇಳಿ. 💛",
+    },
+    "unclear": {
+        "en": "I didn't quite catch that, sorry! Try asking about {rest}'s average rating, worst reviews, offers, or nearby competitors. 😊",
+        "ta": "மன்னிக்கவும், அது எனக்குச் சரியாகப் புரியவில்லை! {rest} மதிப்பீடு, புகார்கள், சலுகைகள் அல்லது போட்டியாளர்கள் பற்றி கேட்டுப் பாருங்கள். 😊",
+        "hi": "माफ़ कीजिए, मैं ठीक से समझ नहीं पाई! कृपया {rest} की रेटिंग, शिकायतें, ऑफर या प्रतिस्पर्धियों के बारे में पूछें। 😊",
+        "te": "క్షమించండి, నాకు సరిగ్గా అర్థం కాలేదు! {rest} రేటింగ్, ఫిర్యాదులు, ఆఫర్లు లేదా పోటీదారుల గురించి అడిగి చూడండి. 😊",
+        "kn": "ಕ್ಷಮಿಸಿ, ನನಗೆ ಅದು ಸರಿಯಾಗಿ ಅರ್ಥವಾಗಲಿಲ್ಲ! {rest} ರೇಟಿಂಗ್, ದೂರುಗಳು, ಆಫರ್‌ಗಳು ಅಥವಾ ಪ್ರತಿಸ್ಪರ್ಧಿಗಳ ಬಗ್ಗೆ ಕೇಳಿ ನೋಡಿ. 😊",
+    },
+}
+
+
+def _is_gibberish(text: str) -> bool:
+    s = (text or "").strip()
+    if len(s) <= 2:
+        return True
+    # Only check ASCII gibberish (Indic Unicode scripts have their own vowels/marks)
+    if re.search(r"[\u0900-\u0DFF]", s):
+        return False
+    letters = re.findall(r"[a-zA-Z]+", s)
+    if not letters:
+        return True
+    joined = "".join(letters).lower()
+    if len(joined) >= 6 and not re.search(r"[aeiouy]", joined):
+        return True
+    # Keyboard mash like "asdfghjkl", "qwertyuiop", or repeated chars "aaaaaa"
+    if re.search(r"(.)\1{4,}", joined):
+        return True
+    if len(letters) == 1 and len(joined) >= 7 and any(
+        sub in joined for sub in ("asdf", "qwer", "zxcv", "hjkl")
+    ):
+        return True
+    return False
+
+
+def _match_small_talk_or_gibberish(
+    question: str,
+    restaurant_name: str,
+    language: str,
+) -> Optional[str]:
+    q_low = (question or "").strip().lower()
+    if any(k in q_low for k in _SMALL_TALK_NAME):
+        return _SMALL_TALK_REPLIES["name"].get(language, _SMALL_TALK_REPLIES["name"]["en"]).format(rest=restaurant_name)
+    if any(k in q_low for k in _SMALL_TALK_PURPOSE):
+        return _SMALL_TALK_REPLIES["purpose"].get(language, _SMALL_TALK_REPLIES["purpose"]["en"]).format(rest=restaurant_name)
+    if any(k in q_low for k in _SMALL_TALK_THANKS):
+        return _SMALL_TALK_REPLIES["thanks"].get(language, _SMALL_TALK_REPLIES["thanks"]["en"]).format(rest=restaurant_name)
+    if q_low in _SMALL_TALK_GREET or any(
+        re.search(rf"(^|\s){re.escape(g)}(\s|[!?.]|$)", q_low) for g in _SMALL_TALK_GREET if len(g) >= 2
+    ):
+        return _SMALL_TALK_REPLIES["greet"].get(language, _SMALL_TALK_REPLIES["greet"]["en"]).format(rest=restaurant_name)
+    if _is_gibberish(question):
+        return _SMALL_TALK_REPLIES["unclear"].get(language, _SMALL_TALK_REPLIES["unclear"]["en"]).format(rest=restaurant_name)
+    return None
+
+
 def _execute_assistant_query(
     db: Session,
     restaurant: Restaurant,
@@ -373,6 +474,23 @@ def _execute_assistant_query(
     language: str = "en",
 ) -> AssistantQueryOut:
     language, script_style = _detect_question_language_and_style(question, language)
+    small_talk = _match_small_talk_or_gibberish(question, restaurant.short_name, language)
+    if small_talk:
+        elapsed_ms = max(1, round((time.perf_counter() - t0) * 1000))
+        return AssistantQueryOut(
+            question=question,
+            restaurant_name=restaurant.short_name,
+            latency=f"{elapsed_ms}ms",
+            hits=0,
+            total_reviews=0,
+            sections=[
+                AssistantSectionOut(
+                    heading=_format_answer_heading(question, language=language, script_style=script_style),
+                    body=small_talk,
+                )
+            ],
+            excerpts=[],
+        )
     norm_q = _normalize_question(question)
     cache_key = (restaurant.id, norm_q, language, script_style)
     now_mono = time.monotonic()

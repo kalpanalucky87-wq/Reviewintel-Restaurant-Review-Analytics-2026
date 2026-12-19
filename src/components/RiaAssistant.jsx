@@ -50,11 +50,7 @@ import {
   LOGIN_HELP_QUESTIONS,
   matchLoginTroubleshootIntent,
 } from '../utils/loginDiagnostics';
-
-const WELCOME_MESSAGE =
-  "Hi! Welcome to ReviewIntel. I'm Kalpana. How can I help you understand restaurant reviews today?";
-const WELCOME_MESSAGE_KN =
-  'ನಮಸ್ಕಾರ! ReviewIntel ಗೆ ಸ್ವಾಗತ. ನಾನು ಕಲ್ಪನಾ. ಇಂದು ನಿಮ್ಮ ರೆಸ್ಟೋರೆಂಟ್ ವಿಮರ್ಶೆಗಳನ್ನು ಅರ್ಥಮಾಡಿಕೊಳ್ಳಲು ನಾನು ಹೇಗೆ ಸಹಾಯ ಮಾಡಲಿ?';
+import { getKalpanaStrings } from '../utils/kalpanaTranslations';
 
 function resolveUserDisplayName(user) {
   if (!user) return '';
@@ -68,14 +64,8 @@ function resolveUserDisplayName(user) {
 }
 
 function buildGreetingText(userName, lang = 'en') {
-  if (lang === 'kn') {
-    return userName
-      ? `ನಮಸ್ಕಾರ ${userName}! ನಿಮ್ಮ ರೆಸ್ಟೋರೆಂಟ್ ಬಗ್ಗೆ ನಾನು ಹೇಗೆ ಸಹಾಯ ಮಾಡಲಿ?`
-      : 'ನಮಸ್ಕಾರ! ನಾನು ಕಲ್ಪನಾ. ನಿಮ್ಮ ರೆಸ್ಟೋರೆಂಟ್ ಬಗ್ಗೆ ನಾನು ಹೇಗೆ ಸಹಾಯ ಮಾಡಲಿ?';
-  }
-  return userName
-    ? `Hi ${userName}! How can I help you with your restaurant today?`
-    : "Hi! I'm Kalpana. How can I help you with your restaurant today?";
+  const t = getKalpanaStrings(lang);
+  return userName ? t.greetingWithName(userName) : t.greetingAnon;
 }
 
 const GREETING_SESSION_KEY = 'kalpa_greeted';
@@ -537,6 +527,7 @@ export function RiaAssistant({
   restaurants = [],
 }) {
   const [lang, setLang] = useState(() => getSavedLanguage());
+  const t = getKalpanaStrings(lang);
   const userName = resolveUserDisplayName(user);
   const greetingText = buildGreetingText(userName, lang);
   const [isOpen, setIsOpen] = useState(false);
@@ -702,19 +693,14 @@ export function RiaAssistant({
     setLang(nextLang);
     saveLanguage(nextLang);
     stopKalpaSpeech();
+    setVoiceUnavailable(false);
+    const nextT = getKalpanaStrings(nextLang);
     setMessages((prev) =>
       prev.map((m) =>
         m.id === 'welcome'
           ? {
               ...m,
-              text:
-                nextLang === 'kn'
-                  ? userName
-                    ? `ನಮಸ್ಕಾರ ${userName}! ನಾನು ಕಲ್ಪನಾ. ನಿಮ್ಮ ರೆಸ್ಟೋರೆಂಟ್ ಬಗ್ಗೆ ನಾನು ಹೇಗೆ ಸಹಾಯ ಮಾಡಲಿ?`
-                    : WELCOME_MESSAGE_KN
-                  : userName
-                  ? `Hi ${userName}! I'm Kalpana. How can I help you with your restaurant today?`
-                  : WELCOME_MESSAGE,
+              text: userName ? nextT.greetingWithName(userName) : nextT.welcome,
             }
           : m
       )
@@ -1318,13 +1304,19 @@ export function RiaAssistant({
                               });
                             }}
                             className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] transition-colors"
-                            title={/[\u0C80-\u0CFF]/.test(msg.text) ? 'ಕೇಳಿ (Listen)' : 'Listen'}
+                            title={t.listenLabel}
                           >
                             <span className="material-symbols-outlined text-[14px]">volume_up</span>
-                            <span>{/[\u0C80-\u0CFF]/.test(msg.text) ? 'ಕೇಳಿ · Listen' : 'Listen'}</span>
+                            <span>{t.listenLabel}</span>
                           </button>
                         )}
                       </div>
+                    )}
+
+                    {!isUser && voiceUnavailable && idx === messages.length - 1 && (
+                      <p className="text-[11px] text-[var(--text-secondary)] bg-[var(--bg-elevated)] px-2.5 py-1.5 rounded-lg border border-[var(--border-subtle)]">
+                        {t.voiceMissingHint}
+                      </p>
                     )}
 
                     {msg.report?.type === 'analysis' && <AnalysisCard report={msg.report} />}
@@ -1407,7 +1399,7 @@ export function RiaAssistant({
                       size={14}
                       className={isActive ? 'text-[#fed7aa]' : 'text-[#ea580c]'}
                     />
-                    <span>{lang === 'kn' ? action.labelKn : action.label}</span>
+                    <span>{t.quickActions[action.id] || action.label}</span>
                   </button>
                 );
               })}
@@ -1418,7 +1410,7 @@ export function RiaAssistant({
               <div className="p-2.5 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] flex flex-col gap-1.5">
                 <span className="font-label text-[11px] font-semibold uppercase tracking-wider text-[var(--accent-primary)] flex items-center gap-1">
                   <Icon name="build_circle" size={13} />
-                  <span>{lang === 'kn' ? 'ಲಾಗಿನ್ ಮತ್ತು ಬ್ಯಾಕೆಂಡ್ ಸಹಾಯ' : 'Login & Backend Help'}</span>
+                  <span>{t.loginHelpHeading}</span>
                 </span>
                 <div className="flex flex-wrap gap-1.5">
                   {LOGIN_HELP_QUESTIONS.map((q) => (
@@ -1437,7 +1429,7 @@ export function RiaAssistant({
               <div className="p-2.5 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] flex flex-col gap-1.5">
                 <span className="font-label text-[11px] font-semibold uppercase tracking-wider text-[var(--accent-primary)] flex items-center gap-1">
                   <Icon name="record_voice_over" size={13} />
-                  <span>{lang === 'kn' ? 'ಮಾಲೀಕರ ತ್ವರಿತ ಪ್ರಶ್ನೆಗಳು' : 'Owner Quick Questions'}</span>
+                  <span>{t.ownerQuickHeading}</span>
                 </span>
                 <div className="flex flex-wrap gap-1.5">
                   {OWNER_VOICE_QUESTIONS.map((q) => (
@@ -1447,7 +1439,7 @@ export function RiaAssistant({
                       onClick={() => handleOwnerVoiceQuestion(q)}
                       className="text-left px-2.5 py-1 rounded-lg bg-[var(--bg-surface-subtle)] hover:bg-[var(--accent-tint)] border border-[var(--border-subtle)] hover:border-[var(--accent-border)] font-body text-xs text-[var(--text-primary)] transition-colors"
                     >
-                      {lang === 'kn' ? q.labelKn : q.label}
+                      {t.ownerQuestions[q.id] || q.label}
                     </button>
                   ))}
                 </div>
@@ -1534,7 +1526,7 @@ export function RiaAssistant({
                 <span className="text-[var(--accent-primary)] font-medium flex items-center gap-1.5 truncate">
                   <Icon name="graphic_eq" size={16} />
                   <span>
-                    {lang === 'kn' ? 'ಕೇಳಿಸಿಕೊಳ್ಳುತ್ತಿದ್ದೇನೆ...' : 'Listening...'}{' '}
+                    {t.listening}{' '}
                     {listeningText ? `"${listeningText}"` : ''}
                   </span>
                 </span>
@@ -1566,7 +1558,7 @@ export function RiaAssistant({
               type="text"
               value={input}
               onChange={(e) => setInput(e.target.value)}
-              placeholder={lang === 'kn' ? 'ವಿಮರ್ಶೆಗಳ ಬಗ್ಗೆ ಕಲ್ಪನಾಳನ್ನು ಕೇಳಿ...' : 'Ask Kalpana about reviews...'}
+              placeholder={t.placeholder}
               aria-label="Ask Kalpana a question"
               disabled={loadingAi}
               className="flex-1 px-3.5 py-2 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] font-body text-body-sm text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:border-[#8b261d] focus:ring-1 focus:ring-[#8b261d]"
