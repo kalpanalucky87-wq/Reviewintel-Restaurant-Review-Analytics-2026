@@ -15,6 +15,8 @@ def _resolve_database_url() -> str:
     db_path_str = (settings.database_path or "").strip()
     if db_path_str:
         db_path = Path(db_path_str)
+        if db_path_str.endswith(("/", "\\")) or db_path.is_dir() or not db_path.suffix:
+            db_path = db_path / "reviewintel.db"
         db_path.parent.mkdir(parents=True, exist_ok=True)
         return f"sqlite:///{db_path.as_posix()}"
 

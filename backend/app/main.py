@@ -1,5 +1,8 @@
 import asyncio
 from contextlib import asynccontextmanager
+import logging
+import sys
+from pathlib import Path
 
 from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -45,22 +48,35 @@ from app.models.report import BusinessReport, CustomerFeedback, ReportSchedule
 from app.services.report_scheduler import scheduler_background_loop
 
 settings = get_settings()
+logger = logging.getLogger(__name__)
 
+
+def _run_startup_seed() -> None:
+    backend_dir = str(Path(__file__).resolve().parents[1])
+    if backend_dir not in sys.path:
+        sys.path.insert(0, backend_dir)
+    from seed import seed_database
+
+    Base.metadata.create_all(bind=engine)
+    with SessionLocal() as db:
+        zomato_count = (
+            db.scalar(
+                select(func.count(Restaurant.id)).where(Restaurant.slug.like("zomato-%"))
+            )
+            or 0
+        )
+        if zomato_count == 0:
+            seed_database(db)
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     init_auth_db()
     try:
-        Base.metadata.create_all(bind=engine)
-        with SessionLocal() as db:
-            existing_count = db.scalar(select(func.count(Restaurant.id))) or 0
-            if existing_count == 0:
-                from seed import seed_database
-                seed_database(db)
+        _run_startup_seed()
     except Exception:
-        # Allows isolated unit tests with overridden DB sessions to boot cleanly.
-        pass
+        # Log but allow isolated unit tests with overridden DB sessions to boot cleanly.
+        logger.exception("Startup database initialization/seed failed")
     stop_event = asyncio.Event()
     scheduler_task = asyncio.create_task(scheduler_background_loop(stop_event))
     try:

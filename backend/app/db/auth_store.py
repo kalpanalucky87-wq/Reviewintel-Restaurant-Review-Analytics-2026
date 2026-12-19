@@ -14,8 +14,11 @@ from app.core.security import hash_password
 def get_auth_db_path() -> Path:
     """Return the configured local SQLite file path for user accounts."""
     s = get_settings()
-    if (s.database_path or "").strip() and s.auth_sqlite_path == str(BASE_DIR / "users.db"):
-        return Path(s.database_path).parent / "users.db"
+    db_path_str = (s.database_path or "").strip()
+    if db_path_str and s.auth_sqlite_path == str(BASE_DIR / "users.db"):
+        db_path = Path(db_path_str)
+        db_dir = db_path if (db_path_str.endswith(("/", "\\")) or db_path.is_dir() or not db_path.suffix) else db_path.parent
+        return db_dir / "users.db"
     return Path(s.auth_sqlite_path)
 
 
