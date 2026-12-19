@@ -66,9 +66,20 @@ export function saveVoiceName(voiceName) {
   }
 }
 
+const VALID_LANGS = new Set(['en', 'ta', 'hi', 'te', 'kn']);
+
+export const SPEECH_LANG_CODES = {
+  en: 'en-IN',
+  ta: 'ta-IN',
+  hi: 'hi-IN',
+  te: 'te-IN',
+  kn: 'kn-IN',
+};
+
 export function getSavedLanguage() {
   try {
-    return localStorage.getItem(LANG_STORAGE_KEY) === 'kn' ? 'kn' : 'en';
+    const saved = localStorage.getItem(LANG_STORAGE_KEY) || 'en';
+    return VALID_LANGS.has(saved) ? saved : 'en';
   } catch {
     return 'en';
   }
@@ -76,7 +87,7 @@ export function getSavedLanguage() {
 
 export function saveLanguage(lang) {
   try {
-    localStorage.setItem(LANG_STORAGE_KEY, lang === 'kn' ? 'kn' : 'en');
+    localStorage.setItem(LANG_STORAGE_KEY, VALID_LANGS.has(lang) ? lang : 'en');
   } catch {
     // ignore storage errors
   }
@@ -96,14 +107,19 @@ export function getAvailableEnglishVoices() {
   return voices.filter((v) => (v.lang || '').toLowerCase().startsWith('en'));
 }
 
-export function pickKannadaVoice() {
+export function pickVoiceForLang(lang = 'en') {
   if (!isSpeechSupported()) return null;
   const voices = window.speechSynthesis.getVoices() || [];
+  const prefix = (lang || 'en').toLowerCase();
   return (
-    voices.find((v) => (v.lang || '').toLowerCase().replace('_', '-').startsWith('kn-in')) ||
-    voices.find((v) => (v.lang || '').toLowerCase().startsWith('kn')) ||
+    voices.find((v) => (v.lang || '').toLowerCase().replace('_', '-').startsWith(`${prefix}-in`)) ||
+    voices.find((v) => (v.lang || '').toLowerCase().startsWith(prefix)) ||
     null
   );
+}
+
+export function pickKannadaVoice() {
+  return pickVoiceForLang('kn');
 }
 
 export function pickIndianFemaleVoice(preferredName = '') {
@@ -225,26 +241,26 @@ export async function speakKalpaText(
   if (muted || !cleanText) return;
   stopKalpaSpeech();
 
-  if (lang === 'kn') {
+  if (lang && lang !== 'en') {
     const voices = await waitForVoices();
-    const knVoice = voices.length ? pickKannadaVoice() : null;
-    if (!knVoice) {
-      playBackendTts(cleanText, 'kn', onBlocked, onUnavailable);
+    const matchedVoice = voices.length ? pickVoiceForLang(lang) : null;
+    if (!matchedVoice) {
+      playBackendTts(cleanText, lang, onBlocked, onUnavailable);
       return;
     }
     try {
       const utterance = new SpeechSynthesisUtterance(cleanText);
-      utterance.voice = knVoice;
-      utterance.lang = knVoice.lang || 'kn-IN';
+      utterance.voice = matchedVoice;
+      utterance.lang = matchedVoice.lang || SPEECH_LANG_CODES[lang] || 'en-IN';
       utterance.rate = 0.95;
-      utterance.pitch = 1.1;
+      utterance.pitch = 1.05;
       utterance.onstart = () => onStart?.();
       utterance.onend = () => onEnd?.();
       utterance.onerror = () => onEnd?.();
       window.speechSynthesis.speak(utterance);
       return;
     } catch {
-      playBackendTts(cleanText, 'kn', onBlocked, onUnavailable);
+      playBackendTts(cleanText, lang, onBlocked, onUnavailable);
       return;
     }
   }

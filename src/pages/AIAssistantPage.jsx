@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { OWNER_PROMPTS } from '../data/mockData';
 import { Card } from '../components/Card';
 import { Icon } from '../components/Icon';
@@ -6,6 +6,28 @@ import { Badge } from '../components/Badge';
 import { Button } from '../components/Button';
 import { MarkdownContent } from '../components/MarkdownContent';
 import { getStoredToken, queryAssistantApi } from '../api/client';
+import {
+  getSavedLanguage,
+  saveLanguage,
+  speakKalpaText,
+  SPEECH_LANG_CODES,
+} from '../utils/kalpaSpeech';
+
+const LANGUAGE_OPTIONS = [
+  { id: 'en', label: 'English' },
+  { id: 'ta', label: 'தமிழ்' },
+  { id: 'hi', label: 'हिन्दी' },
+  { id: 'te', label: 'తెలుగు' },
+  { id: 'kn', label: 'ಕನ್ನಡ' },
+];
+
+function detectPageScriptLang(text = '', fallback = 'en') {
+  if (/[\u0B80-\u0BFF]/.test(text)) return 'ta';
+  if (/[\u0900-\u097F]/.test(text)) return 'hi';
+  if (/[\u0C00-\u0C7F]/.test(text)) return 'te';
+  if (/[\u0C80-\u0CFF]/.test(text)) return 'kn';
+  return fallback || 'en';
+}
 
 const TRACE_STEPS = [
   { label: '1. Restaurant Isolation Filter', result: 'Done' },
@@ -27,16 +49,29 @@ export function AIAssistantPage({
   const [activeResponse, setActiveResponse] = useState(null);
   const [isRunning, setIsRunning] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [lang, setLang] = useState(() => getSavedLanguage());
+  const langRef = useRef(lang);
+  langRef.current = lang;
+  const [isListening, setIsListening] = useState(false);
+  const [voiceHint, setVoiceHint] = useState('');
+
+  const handleLanguageChange = (nextLang) => {
+    setLang(nextLang);
+    langRef.current = nextLang;
+    saveLanguage(nextLang);
+  };
 
   const runQuery = useCallback(
-    async (text) => {
+    async (text, overrideLang = null) => {
       const trimmed = text.trim();
       if (!trimmed || !getStoredToken() || !restaurantId) return;
+      const effectiveLang = overrideLang || detectPageScriptLang(trimmed, langRef.current);
       setQueryInput(trimmed);
       setIsRunning(true);
       setErrorMsg('');
+      setVoiceHint('');
       try {
-        const res = await queryAssistantApi(restaurantId, trimmed);
+        const res = await queryAssistantApi(restaurantId, trimmed, effectiveLang);
         setActiveResponse({
           question: res.question,
           restaurantName: res.restaurant_name,
@@ -55,6 +90,36 @@ export function AIAssistantPage({
     },
     [restaurantId]
   );
+
+  const handleVoiceInput = () => {
+    const SpeechRecognition =
+      typeof window !== 'undefined' &&
+      (window.SpeechRecognition || window.webkitSpeechRecognition);
+    if (!SpeechRecognition) {
+      setVoiceHint('Voice input works in Chrome or Edge. You can type your question in any language.');
+      return;
+    }
+    try {
+      const recognition = new SpeechRecognition();
+      recognition.lang = SPEECH_LANG_CODES[lang] || 'en-IN';
+      recognition.interimResults = false;
+      recognition.onstart = () => {
+        setIsListening(true);
+        setVoiceHint('');
+      };
+      recognition.onresult = (event) => {
+        const transcript = event.results?.[0]?.[0]?.transcript || '';
+        if (transcript.trim()) {
+          runQuery(transcript.trim());
+        }
+      };
+      recognition.onerror = () => setIsListening(false);
+      recognition.onend = () => setIsListening(false);
+      recognition.start();
+    } catch {
+      setIsListening(false);
+    }
+  };
 
   useEffect(() => {
     const q = initialQuery || OWNER_PROMPTS[0];
@@ -144,9 +209,36 @@ export function AIAssistantPage({
               aria-label="Ask a question about your restaurant reviews"
             />
           </div>
-          <Button type="submit" variant="primary" disabled={isRunning || !restaurantId} className="w-full sm:w-auto">
-            {isRunning ? 'Analyzing...' : 'Ask AI'}
-          </Button>
+          <div className="flex items-center gap-2 shrink-0">
+            <select
+              aria-label="Assistant language"
+              value={lang}
+              onChange={(e) => handleLanguageChange(e.target.value)}
+              className="rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--text-primary)] px-2.5 py-2 text-xs font-semibold cursor-pointer"
+            >
+              {LANGUAGE_OPTIONS.map((opt) => (
+                <option key={opt.id} value={opt.id}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              onClick={handleVoiceInput}
+              aria-label="Voice input"
+              title={`Speak (${SPEECH_LANG_CODES[lang] || 'en-IN'})`}
+              className={`inline-flex items-center justify-center w-9 h-9 rounded-xl border border-[var(--border-subtle)] transition-colors ${
+                isListening
+                  ? 'bg-[var(--accent-primary)] text-white animate-pulse'
+                  : 'bg-[var(--bg-elevated)] text-[var(--text-primary)] hover:bg-[var(--accent-tint)]'
+              }`}
+            >
+              <Icon name="mic" size={18} />
+            </button>
+            <Button type="submit" variant="primary" disabled={isRunning || !restaurantId} className="w-full sm:w-auto">
+              {isRunning ? 'Analyzing...' : 'Ask AI'}
+            </Button>
+          </div>
         </form>
 
         {errorMsg && (
@@ -167,10 +259,37 @@ export function AIAssistantPage({
                 {activeResponse?.restaurantName || restaurantName}
               </span>
             </div>
-            <span className="font-body text-body-sm text-light-on-surface-variant">
-              Scoped strictly to selected restaurant
-            </span>
+            <div className="flex items-center gap-2">
+              {activeResponse?.sections?.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const fullText = activeResponse.sections.map((s) => `${s.heading}. ${s.body}`).join(' ');
+                    speakKalpaText(fullText, {
+                      muted: false,
+                      lang: detectPageScriptLang(fullText, lang),
+                      onUnavailable: () =>
+                        setVoiceHint('Audio voice is unavailable in this browser; the full answer is shown below.'),
+                    });
+                  }}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--accent-tint)]"
+                  title="Listen to reply"
+                >
+                  <Icon name="volume_up" size={15} />
+                  <span>Listen</span>
+                </button>
+              )}
+              <span className="font-body text-body-sm text-light-on-surface-variant">
+                Scoped strictly to selected restaurant
+              </span>
+            </div>
           </header>
+
+          {voiceHint && (
+            <p className="text-xs text-[var(--text-secondary)] bg-[var(--bg-elevated)] px-3 py-2 rounded-lg border border-[var(--border-subtle)]">
+              {voiceHint}
+            </p>
+          )}
 
           {!activeResponse ? (
             <p className="font-body text-body-md text-light-on-surface-variant">

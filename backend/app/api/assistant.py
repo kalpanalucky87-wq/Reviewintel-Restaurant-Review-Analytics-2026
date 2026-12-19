@@ -100,24 +100,30 @@ def _normalize_question(question: str) -> str:
     return re.sub(r"\s+", " ", (question or "").strip().lower())
 
 
-def _format_answer_heading(question: str, language: str = "en") -> str:
+def _format_answer_heading(question: str, language: str = "en", script_style: str = "native") -> str:
     cleaned = re.sub(r"\s+", " ", (question or "").strip())
     if len(cleaned) > 84:
         cleaned = cleaned[:81].rstrip() + "..."
-    if language == "kn":
+    if language == "kn" and script_style == "native":
         return f"ಉತ್ತರ: {cleaned}" if cleaned else "ಉತ್ತರ"
+    if language == "ta" and script_style == "native":
+        return f"பதில்: {cleaned}" if cleaned else "பதில்"
+    if language == "hi" and script_style == "native":
+        return f"उत्तर: {cleaned}" if cleaned else "उत्तर"
+    if language == "te" and script_style == "native":
+        return f"సమాధానం: {cleaned}" if cleaned else "సమాధానం"
     return f"Answer: {cleaned}" if cleaned else "Answer"
 
 
 class AssistantQueryIn(BaseModel):
     restaurant_id: Optional[int] = None
     question: str = Field(..., min_length=2, max_length=1000)
-    language: str = Field(default="en", pattern="^(en|kn)$")
+    language: str = Field(default="en", pattern="^(en|ta|hi|te|kn|auto)$")
 
 
 class TtsRequestIn(BaseModel):
     text: str = Field(..., min_length=1, max_length=600)
-    lang: str = Field(default="kn", pattern="^(en|kn)$")
+    lang: str = Field(default="kn", pattern="^(en|ta|hi|te|kn)$")
 
 
 class AssistantSectionOut(BaseModel):
@@ -147,9 +153,18 @@ def _try_groq_synthesis(
     question: str,
     evidence: List[Review],
     language: str = "en",
+    script_style: str = "native",
+    context_summary: str = "",
 ) -> Optional[str]:
     """Delegate grounded review synthesis to the shared LLM client."""
-    return synthesize_reviews(restaurant_name, question, evidence, language=language)
+    return synthesize_reviews(
+        restaurant_name,
+        question,
+        evidence,
+        language=language,
+        script_style=script_style,
+        context_summary=context_summary,
+    )
 
 
 _KANNADA_QUERY_HINTS = {
@@ -200,13 +215,75 @@ _KANNADA_QUERY_HINTS = {
     "samasye": "problem",
     "chennagide": "good",
     "salaha": "improve",
+    # Tamil & Tanglish
+    "உணவு": "food", "சுவை": "taste", "சேவை": "service", "விலை": "price",
+    "சுத்தம்": "clean", "தாமதம்": "wait delay", "சிறந்த": "best", "மோசம்": "worst bad",
+    "போட்டி": "competitor compare", "ஆஃபர்": "offer", "சலுகை": "offer", "ட்ரெண்ட்": "trend",
+    "epdi": "how", "eppadi": "how", "irukku": "status", "iruku": "status",
+    "nalla": "good best", "mosam": "bad worst", "romba": "very", "saapadu": "food",
+    "kattanam": "price", "vilai": "price",
+    # Hindi & Hinglish
+    "खाना": "food", "स्वाद": "taste", "सेवा": "service", "कीमत": "price",
+    "सफाई": "clean", "देरी": "wait delay", "खराब": "worst bad", "अच्छा": "good best",
+    "ऑफर": "offer", "ट्रेंड": "trend", "प्रतिस्पर्धी": "competitor compare",
+    "kaisa": "how", "kaise": "how", "kaisi": "how", "accha": "good", "achha": "good",
+    "bura": "bad worst", "sabse": "best worst", "mehenga": "expensive price",
+    "khana": "food", "swad": "taste", "batao": "tell show",
+    # Telugu & Telugu-Roman
+    "భోజనం": "food", "రుచి": "taste", "సర్వీస్": "service", "ధర": "price",
+    "శుభ్రత": "clean", "ఆలస్యం": "wait delay", "చెడ్డ": "worst bad", "బాగుంది": "good best",
+    "ఆఫర్": "offer", "ట్రెండ్": "trend", "పోటీ": "competitor compare",
+    "ela": "how", "baagundi": "good", "bagundi": "good", "chedda": "bad worst",
+    "manchi": "good best", "dhara": "price", "cheppu": "tell show",
 }
+
+_TANGLISH_MARKERS = (
+    "epdi", "eppadi", "irukku", "iruku", "nalla", "romba", "sollu", "enna",
+    "saapadu", "sapadu", "panna", "theriyuma", "kidaikuma", "mosam", "illa",
+)
+_HINGLISH_MARKERS = (
+    "kaisa", "kaise", "kaisi", "kya", "hai", "hain", "nahi", "bahut", "accha",
+    "achha", "batao", "dikhao", "sabse", "bura", "theek", "kitna", "kitne", "khana",
+)
+_TELUGU_ROMAN_MARKERS = (
+    "ela", "undi", "unnayi", "unnaru", "emiti", "enti", "baagundi", "bagundi",
+    "cheppu", "chupinchu", "ekkuva", "takkuva", "manchi", "chedda",
+)
+_KANGLISH_MARKERS = (
+    "hege", "hegide", "tumba", "chennagi", "chennagide", "heli", "torsi",
+    "oota", "samasye", "yavudu", "beku",
+)
+
+
+def _detect_question_language_and_style(question: str, requested_language: str) -> tuple[str, str]:
+    q = question or ""
+    if re.search(r"[\u0B80-\u0BFF]", q):
+        return "ta", "native"
+    if re.search(r"[\u0900-\u097F]", q):
+        return "hi", "native"
+    if re.search(r"[\u0C00-\u0C7F]", q):
+        return "te", "native"
+    if re.search(r"[\u0C80-\u0CFF]", q):
+        return "kn", "native"
+
+    tokens = set(re.findall(r"[a-z]+", q.lower()))
+    if tokens.intersection(_TANGLISH_MARKERS):
+        return "ta", "romanized"
+    if tokens.intersection(_HINGLISH_MARKERS):
+        return "hi", "romanized"
+    if tokens.intersection(_TELUGU_ROMAN_MARKERS):
+        return "te", "romanized"
+    if tokens.intersection(_KANGLISH_MARKERS):
+        return "kn", "romanized"
+
+    if requested_language in ("en", "ta", "hi", "te", "kn"):
+        return requested_language, "native"
+    return "en", "native"
 
 
 def _detect_question_language(question: str, requested_language: str) -> str:
-    if re.search(r"[\u0C80-\u0CFF]", question or ""):
-        return "kn"
-    return requested_language if requested_language in ("en", "kn") else "en"
+    lang, _ = _detect_question_language_and_style(question, requested_language)
+    return lang
 
 
 def _matches_phrase(text: str, phrase: str) -> bool:
@@ -295,9 +372,9 @@ def _execute_assistant_query(
     t0: float,
     language: str = "en",
 ) -> AssistantQueryOut:
-    language = _detect_question_language(question, language)
+    language, script_style = _detect_question_language_and_style(question, language)
     norm_q = _normalize_question(question)
-    cache_key = (restaurant.id, norm_q, language)
+    cache_key = (restaurant.id, norm_q, language, script_style)
     now_mono = time.monotonic()
     cached_entry = _query_cache.get(cache_key)
     if cached_entry is not None:
@@ -527,20 +604,43 @@ def _execute_assistant_query(
 
     if not matched and not is_broad_question:
         elapsed_ms = max(1, round((time.perf_counter() - t0) * 1000))
-        heading = "ವಿಮರ್ಶೆಗಳಲ್ಲಿ ಉಲ್ಲೇಖವಿಲ್ಲ" if language == "kn" else "Not Mentioned in Reviews"
-        if language == "kn":
+        headings = {
+            "kn": "ವಿಮರ್ಶೆಗಳಲ್ಲಿ ಉಲ್ಲೇಖವಿಲ್ಲ",
+            "ta": "மதிப்புரைகளில் நேரடி குறிப்பு இல்லை",
+            "hi": "रिव्यू में सीधा उल्लेख नहीं है",
+            "te": "రివ్యూలలో నేరుగా ప్రస్తావన లేదు",
+            "en": "Not Mentioned in Reviews",
+        }
+        heading = headings.get(language, "Not Mentioned in Reviews") if script_style == "native" else "Not Mentioned in Reviews"
+        if language == "kn" and script_style == "native":
             body = (
                 f"'{question.strip()}' ಕುರಿತು ವಿಮರ್ಶೆಗಳಲ್ಲಿ ನೇರ ಉಲ್ಲೇಖ ಕಂಡುಬಂದಿಲ್ಲ, ಆದರೆ {restaurant.name} ಗೆ ಒಟ್ಟು "
                 f"{all_total} ವಿಮರ್ಶೆಗಳಿವೆ (ಸರಾಸರಿ {all_avg_rating}★, {all_pos_pct}% ಧನಾತ್ಮಕ, {all_neg_pct}% ಋಣಾತ್ಮಕ). "
-                f"ಗ್ರಾಹಕರು {top_pos_label} ಅನ್ನು ಮೆಚ್ಚುತ್ತಾರೆ ಮತ್ತು {top_neg_label} ಕುರಿತು ಸುಧಾರಣೆ ಬಯಸುತ್ತಾರೆ. "
-                f"ವಿಮರ್ಶೆ ಪ್ರತ್ಯುತ್ತರಗಳಲ್ಲಿ ಗ್ರಾಹಕರಿಗೆ ಈ ಸೌಲಭ್ಯದ ಬಗ್ಗೆ ಪ್ರತಿಕ್ರಿಯೆ ಕೇಳುವುದು ಉತ್ತಮ ಅಭ್ಯಾಸ."
+                f"ಗ್ರಾಹಕರು {top_pos_label} ಅನ್ನು ಮೆಚ್ಚುತ್ತಾರೆ ಮತ್ತು {top_neg_label} ಕುರಿತು ಸುಧಾರಣೆ ಬಯಸುತ್ತಾರೆ."
+            )
+        elif language == "ta" and script_style == "native":
+            body = (
+                f"'{question.strip()}' குறித்து {restaurant.name} மதிப்புரைகளில் நேரடி குறிப்பு இல்லை. "
+                f"மொத்த தரவு: {all_total} மதிப்புரைகள் (சராசரி {all_avg_rating}★, {all_pos_pct}% நேர்மறை, {all_neg_pct}% எதிர்மறை). "
+                f"வாடிக்கையாளர்கள் {top_pos_label} ஆகியவற்றை பாராட்டுகிறார்கள்."
+            )
+        elif language == "hi" and script_style == "native":
+            body = (
+                f"'{question.strip()}' का {restaurant.name} के {all_total} रिव्यू में सीधा उल्लेख नहीं मिला। "
+                f"कुल डेटा: औसत रेटिंग {all_avg_rating}★ ({all_pos_pct}% सकारात्मक, {all_neg_pct}% नकारात्मक)। "
+                f"ग्राहक {top_pos_label} को पसंद करते हैं।"
+            )
+        elif language == "te" and script_style == "native":
+            body = (
+                f"'{question.strip()}' గురించి {restaurant.name} రివ్యూలలో నేరుగా ప్రస్తావన లేదు. "
+                f"మొత్తం డేటా: {all_total} రివ్యూలు (సగటు {all_avg_rating}★, {all_pos_pct}% పాజిటివ్, {all_neg_pct}% నెగెటివ్). "
+                f"కస్టమర్లు {top_pos_label} ను ఇష్టపడుతున్నారు."
             )
         else:
             body = (
                 f"No direct mentions of '{question.strip()}' appear in the {all_total} reviews for {restaurant.name}. "
                 f"Overall data shows {all_avg_rating}★ avg ({all_pos_pct}% positive, {all_neg_pct}% negative), "
-                f"with guests praising {top_pos_label} and flagging {top_neg_label}. "
-                f"Best practice: mention this clearly on your listing and invite guests to share feedback on it in review replies."
+                f"with guests praising {top_pos_label} and flagging {top_neg_label}."
             )
         return AssistantQueryOut(
             question=question,
@@ -571,8 +671,47 @@ def _execute_assistant_query(
     top_aspects = [f"{asp} ({cnt})" for asp, cnt in aspect_counter.most_common(3)]
 
     evidence = matched[:8]
-    groq_answer = _try_groq_synthesis(restaurant.name, question, evidence, language=language)
-    answer_heading = _format_answer_heading(question, language=language)
+
+    # Build grounded live context (offers + competitors) for the LLM & fallback
+    from app.models.engagement import RestaurantOffer
+    from app.api.insights import _compute_competitor_rows
+
+    active_offers = db.scalars(
+        select(RestaurantOffer)
+        .where(RestaurantOffer.restaurant_id == restaurant.id, RestaurantOffer.is_paused.is_(False))
+        .limit(3)
+    ).all()
+    offers_text = (
+        "; ".join(f"{o.title} ({o.price_or_discount})" for o in active_offers)
+        if active_offers
+        else "No active offers"
+    )
+    try:
+        comp_rows = [c for c in _compute_competitor_rows(db, restaurant) if not c.is_self][:3]
+        comps_text = (
+            "; ".join(f"{c.name} ({c.avg_rating}★, {c.review_count} reviews)" for c in comp_rows)
+            if comp_rows
+            else "No peers found"
+        )
+    except Exception:
+        comps_text = "Unavailable"
+
+    context_summary = (
+        f"Total reviews: {all_total} | Avg rating: {all_avg_rating}★ | "
+        f"Positive: {all_pos_pct}% | Negative: {all_neg_pct}% | "
+        f"Top praised aspects: {top_pos_label} | Top complaints: {top_neg_label} | "
+        f"Active offers: {offers_text} | Top nearby competitors: {comps_text}"
+    )
+
+    groq_answer = _try_groq_synthesis(
+        restaurant.name,
+        question,
+        evidence,
+        language=language,
+        script_style=script_style,
+        context_summary=context_summary,
+    )
+    answer_heading = _format_answer_heading(question, language=language, script_style=script_style)
 
     if groq_answer:
         sections = [
@@ -581,27 +720,105 @@ def _execute_assistant_query(
                 body=groq_answer,
             )
         ]
-    elif language == "kn":
+    elif language in ("ta", "hi", "te", "kn"):
         pos_hits = [r for r in evidence if r.sentiment == "Positive"]
         neg_hits = [r for r in evidence if r.sentiment == "Negative"]
         pos_cite = ", ".join(f"[{r.review_code}]" for r in pos_hits[:2]) or f"[{evidence[0].review_code}]"
         neg_cite = ", ".join(f"[{r.review_code}]" for r in neg_hits[:2]) or f"[{evidence[0].review_code}]"
-        rec_lines = [
-            f"- {top_pos_label} ವಿಭಾಗದಲ್ಲಿ ಗ್ರಾಹಕರು ಮೆಚ್ಚಿದ ಖಾದ್ಯಗಳನ್ನು ({pos_cite}) ಮೆನು ಹಾಗೂ ಆಫರ್‌ಗಳಲ್ಲಿ ಹೈಲೈಟ್ ಮಾಡಿ.",
-            f"- {top_neg_label} ಕುರಿತು ಬಂದಿರುವ ದೂರುಗಳನ್ನು ({neg_cite}) ಆದ್ಯತೆಯ ಮೇಲೆ ಸರಿಪಡಿಸಿ.",
-            "- ಹೊಸ ವಿಮರ್ಶೆಗಳಿಗೆ ಸಾರ್ವಜನಿಕವಾಗಿ ಉತ್ತರಿಸಿ ಮತ್ತು ಗುಣಮಟ್ಟವನ್ನು ನಿರಂತರವಾಗಿ ಪರಿಶೀಲಿಸಿ.",
-            "- ಪೀಕ್ ಸಮಯದಲ್ಲಿ ಸೇವಾ ವೇಗ ಮತ್ತು ಸ್ವಚ್ಛತೆಯನ್ನು ನಿಯಮಿತವಾಗಿ ತಪಾಸಣೆ ಮಾಡಿ.",
-        ]
-        summary_kn = (
-            f"{restaurant.name} ಗೆ ಒಟ್ಟು {all_total} ವಿಮರ್ಶೆಗಳಿದ್ದು ಸರಾಸರಿ ರೇಟಿಂಗ್ {all_avg_rating}★ ಆಗಿದೆ "
-            f"({all_pos_pct}% ಧನಾತ್ಮಕ, {all_neg_pct}% ಋಣಾತ್ಮಕ). "
-            f"ಪ್ರಮುಖ ಮೆಚ್ಚುಗೆಯ ಅಂಶಗಳು: {top_pos_label}; ಸುಧಾರಿಸಬೇಕಾದ ಅಂಶಗಳು: {top_neg_label}.\n\n"
-            f"**ಪ್ರಮುಖ ಸಲಹೆಗಳು**\n" + "\n".join(rec_lines)
-        )
+
+        if script_style == "romanized":
+            roman_templates = {
+                "ta": (
+                    f"{restaurant.name} ku total {all_total} reviews irukku, average rating {all_avg_rating}★ "
+                    f"({all_pos_pct}% positive, {all_neg_pct}% negative). "
+                    f"Customers {top_pos_label} romba pidichirukku; {top_neg_label} la improvement venum. "
+                    f"Nearby competitors: {comps_text}. Offers: {offers_text}.\n\n"
+                    f"**Next Steps**\n"
+                    f"- {top_pos_label} ({pos_cite}) dishes-a menu & offers la highlight pannunga.\n"
+                    f"- {top_neg_label} ({neg_cite}) complaints-a peak hours la check panni fix pannunga.\n"
+                    f"- Pudhu reviews ku quick-aa reply pannunga."
+                ),
+                "hi": (
+                    f"{restaurant.name} ke paas total {all_total} reviews hain aur average rating {all_avg_rating}★ hai "
+                    f"({all_pos_pct}% positive, {all_neg_pct}% negative). "
+                    f"Customers {top_pos_label} pasand karte hain, aur {top_neg_label} mein sudhar chahiye. "
+                    f"Nearby competitors: {comps_text}. Offers: {offers_text}.\n\n"
+                    f"**Next Steps**\n"
+                    f"- {top_pos_label} ({pos_cite}) ko menu aur offers mein highlight karein.\n"
+                    f"- {top_neg_label} ({neg_cite}) ki complaints par peak hours mein dhyan dein.\n"
+                    f"- Naye reviews par regular reply karein."
+                ),
+                "te": (
+                    f"{restaurant.name} ki total {all_total} reviews unnayi, average rating {all_avg_rating}★ "
+                    f"({all_pos_pct}% positive, {all_neg_pct}% negative). "
+                    f"Customers ki {top_pos_label} baaga nachayi; {top_neg_label} lo improvement kavali. "
+                    f"Nearby competitors: {comps_text}. Offers: {offers_text}.\n\n"
+                    f"**Next Steps**\n"
+                    f"- {top_pos_label} ({pos_cite}) items ni menu & offers lo highlight cheyandi.\n"
+                    f"- {top_neg_label} ({neg_cite}) complaints ni peak hours lo check chesi fix cheyandi.\n"
+                    f"- Kotha reviews ki thondaraga reply ivvandi."
+                ),
+                "kn": (
+                    f"{restaurant.name} ge total {all_total} reviews ide, average rating {all_avg_rating}★ "
+                    f"({all_pos_pct}% positive, {all_neg_pct}% negative). "
+                    f"Customers ge {top_pos_label} tumba ishta; {top_neg_label} bagge sudharane beku. "
+                    f"Nearby competitors: {comps_text}. Offers: {offers_text}.\n\n"
+                    f"**Next Steps**\n"
+                    f"- {top_pos_label} ({pos_cite}) items na menu & offers alli highlight maadi.\n"
+                    f"- {top_neg_label} ({neg_cite}) complaints na peak hours alli fix maadi.\n"
+                    f"- Hosa reviews ge quick aagi reply maadi."
+                ),
+            }
+            body_text = roman_templates[language]
+        else:
+            native_templates = {
+                "ta": (
+                    f"{restaurant.name} உணவகத்திற்கு மொத்தம் {all_total} மதிப்புரைகள் உள்ளன; சராசரி மதிப்பீடு {all_avg_rating}★ "
+                    f"({all_pos_pct}% நேர்மறை, {all_neg_pct}% எதிர்மறை). "
+                    f"வாடிக்கையாளர்கள் {top_pos_label} ஆகியவற்றை பாராட்டுகிறார்கள்; {top_neg_label} பகுதியில் கவனம் தேவை. "
+                    f"போட்டியாளர்கள்: {comps_text}. சலுகைகள்: {offers_text}.\n\n"
+                    f"**அடுத்த படிகள்**\n"
+                    f"- {top_pos_label} ({pos_cite}) சிறப்பம்சங்களை மெனு மற்றும் சலுகைகளில் முன்னிலைப்படுத்துங்கள்.\n"
+                    f"- {top_neg_label} ({neg_cite}) தொடர்பான புகார்களை உடனடியாக சரிசெய்யுங்கள்.\n"
+                    f"- புதிய மதிப்புரைகளுக்கு விரைவாக பதிலளியுங்கள்."
+                ),
+                "hi": (
+                    f"{restaurant.name} के कुल {all_total} रिव्यू हैं और औसत रेटिंग {all_avg_rating}★ है "
+                    f"({all_pos_pct}% सकारात्मक, {all_neg_pct}% नकारात्मक)। "
+                    f"ग्राहकों को {top_pos_label} पसंद है, जबकि {top_neg_label} में सुधार की जरूरत है। "
+                    f"प्रतिस्पर्धी: {comps_text}। ऑफर: {offers_text}।\n\n"
+                    f"**अगले कदम**\n"
+                    f"- {top_pos_label} ({pos_cite}) को मेन्यू और ऑफर में प्रमुखता से दिखाएं।\n"
+                    f"- {top_neg_label} ({neg_cite}) से जुड़ी शिकायतों को पीक आवर्स में ठीक करें।\n"
+                    f"- नए रिव्यू पर नियमित रूप से जवाब दें।"
+                ),
+                "te": (
+                    f"{restaurant.name} కు మొత్తం {all_total} రివ్యూలు ఉన్నాయి, సగటు రేటింగ్ {all_avg_rating}★ "
+                    f"({all_pos_pct}% పాజిటివ్, {all_neg_pct}% నెగెటివ్). "
+                    f"కస్టమర్లు {top_pos_label} ను ఇష్టపడుతున్నారు; {top_neg_label} పై దృష్టి పెట్టాలి. "
+                    f"పోటీదారులు: {comps_text}. ఆఫర్లు: {offers_text}.\n\n"
+                    f"**తదుపరి చర్యలు**\n"
+                    f"- {top_pos_label} ({pos_cite}) అంశాలను మెనూ మరియు ఆఫర్లలో హైలైట్ చేయండి.\n"
+                    f"- {top_neg_label} ({neg_cite}) ఫిర్యాదులను పీక్ అవర్స్‌లో పరిష్కరించండి.\n"
+                    f"- కొత్త రివ్యూలకు త్వరగా స్పందించండి."
+                ),
+                "kn": (
+                    f"{restaurant.name} ಗೆ ಒಟ್ಟು {all_total} ವಿಮರ್ಶೆಗಳಿದ್ದು ಸರಾಸರಿ ರೇಟಿಂಗ್ {all_avg_rating}★ ಆಗಿದೆ "
+                    f"({all_pos_pct}% ಧನಾತ್ಮಕ, {all_neg_pct}% ಋಣಾತ್ಮಕ). "
+                    f"ಪ್ರಮುಖ ಮೆಚ್ಚುಗೆಯ ಅಂಶಗಳು: {top_pos_label}; ಸುಧಾರಿಸಬೇಕಾದ ಅಂಶಗಳು: {top_neg_label}. "
+                    f"ಪ್ರತಿಸ್ಪರ್ಧಿಗಳು: {comps_text}. ಆಫರ್‌ಗಳು: {offers_text}.\n\n"
+                    f"**ಮುಂದಿನ ಕ್ರಮಗಳು**\n"
+                    f"- {top_pos_label} ({pos_cite}) ವಿಭಾಗದ ಜನಪ್ರಿಯ ಖಾದ್ಯಗಳನ್ನು ಮೆನು ಹಾಗೂ ಆಫರ್‌ಗಳಲ್ಲಿ ಹೈಲೈಟ್ ಮಾಡಿ.\n"
+                    f"- {top_neg_label} ({neg_cite}) ಕುರಿತು ಬಂದಿರುವ ದೂರುಗಳನ್ನು ಆದ್ಯತೆಯ ಮೇಲೆ ಸರಿಪಡಿಸಿ.\n"
+                    f"- ಹೊಸ ವಿಮರ್ಶೆಗಳಿಗೆ ಸಾರ್ವಜನಿಕವಾಗಿ ಉತ್ತರಿಸಿ."
+                ),
+            }
+            body_text = native_templates[language]
+
         sections = [
             AssistantSectionOut(
                 heading=answer_heading,
-                body=summary_kn,
+                body=body_text,
             )
         ]
     else:

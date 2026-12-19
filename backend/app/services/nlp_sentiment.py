@@ -6,6 +6,11 @@ POSITIVE_WORDS = {
     "generous", "gleaming", "great", "helpful", "hot", "impressive", "lovely",
     "memorable", "neat", "outstanding", "perfect", "polite", "quick", "rich",
     "spotless", "standout", "steaming", "superb", "unforgettable", "warm", "wonderful",
+    # Romanized & multilingual positive words (Tamil, Hindi, Telugu, Kannada)
+    "nalla", "super", "sema", "arputham", "accha", "achha", "badhiya", "mast",
+    "lazawab", "baagundi", "bagundi", "manchi", "chennagi", "sakkath", "tumba",
+    "நல்ல", "சூப்பர்", "அருமை", "சுவை", "अच्छा", "बढ़िया", "स्वादिष्ट", "शानदार",
+    "బాగుంది", "చాలా బాగుంది", "రుచి", "ಚೆನ್ನಾಗಿದೆ", "ಸಕ್ಕತ್", "ರುಚಿ",
 }
 
 NEGATIVE_WORDS = {
@@ -14,17 +19,20 @@ NEGATIVE_WORDS = {
     "lukewarm", "messy", "overpriced", "poor", "pricey", "rude", "slow", "soggy",
     "spilled", "stale", "steep", "terrible", "tilted", "unfriendly", "wait", "waited",
     "waiting", "worst",
+    # Romanized & multilingual negative words (Tamil, Hindi, Telugu, Kannada)
+    "mosam", "waste", "bura", "bakwas", "ganda", "mehenga", "chedda", "ketta",
+    "மோசம்", "தாமதம்", "खराब", "महंगा", "देरी", "गंदा", "చెడ్డ", "ఆలస్యం", "ಕೆಟ್ಟ", "ನಿಧಾನ",
 }
 
 ASPECT_KEYWORDS: Dict[str, Tuple[str, ...]] = {
-    "Food Quality": ("food", "dish", "pasta", "bass", "salmon", "risotto", "octopus", "carrots", "portion", "fresh", "cooked", "duck", "bread", "soup"),
-    "Taste": ("taste", "tasted", "flavor", "flavour", "delicious", "seasoning", "focaccia", "tagliatelle", "trout", "savoury", "savory", "bland"),
-    "Cleanliness": ("clean", "cleanliness", "spotless", "restroom", "restrooms", "gleaming", "hygiene", "dirty", "messy", "sanitary"),
-    "Ambience": ("ambience", "ambiance", "patio", "lighting", "noise", "atmosphere", "cozy", "firepit", "music", "seating", "decor"),
-    "Staff Behaviour": ("staff", "server", "host", "hostess", "waiter", "waitress", "service", "hospitality", "manager", "rude", "friendly", "attentive"),
-    "Price": ("price", "pricey", "expensive", "value", "bill", "cost", "worth", "overpriced", "steep", "affordable", "portion"),
-    "Delivery": ("delivery", "takeout", "courier", "bag", "packaging", "container", "lid", "lids", "leaked", "spilled", "box", "transit"),
-    "Waiting Time": ("wait", "waited", "waiting", "minutes", "reservation", "late", "delay", "delayed", "slow", "seating", "queue"),
+    "Food Quality": ("food", "dish", "pasta", "bass", "salmon", "risotto", "octopus", "carrots", "portion", "fresh", "cooked", "duck", "bread", "soup", "dosa", "idli", "biryani", "sapadu", "khana", "bhojanam", "oota", "உணவு", "खाना", "భోజనం", "ಆಹಾರ"),
+    "Taste": ("taste", "tasted", "flavor", "flavour", "delicious", "seasoning", "focaccia", "tagliatelle", "trout", "savoury", "savory", "bland", "ruchi", "swad", "சுவை", "स्वाद", "రుచి", "ರುಚಿ"),
+    "Cleanliness": ("clean", "cleanliness", "spotless", "restroom", "restrooms", "gleaming", "hygiene", "dirty", "messy", "sanitary", "safai", "saaf", "சுத்தம்", "सफाई", "శుభ్రత", "ಸ್ವಚ್ಛತೆ"),
+    "Ambience": ("ambience", "ambiance", "patio", "lighting", "noise", "atmosphere", "cozy", "firepit", "music", "seating", "decor", "mahaul", "சூழல்", "माहौल", "వాతావరణం", "ವಾತಾವರಣ"),
+    "Staff Behaviour": ("staff", "server", "host", "hostess", "waiter", "waitress", "service", "hospitality", "manager", "rude", "friendly", "attentive", "சேவை", "सेवा", "సర్వీస్", "ಸೇವೆ"),
+    "Price": ("price", "pricey", "expensive", "value", "bill", "cost", "worth", "overpriced", "steep", "affordable", "portion", "mehenga", "விலை", "कीमत", "ధర", "ಬೆಲೆ"),
+    "Delivery": ("delivery", "takeout", "courier", "bag", "packaging", "container", "lid", "lids", "leaked", "spilled", "box", "transit", "டெலிவரி", "डिलीवरी", "డెలివరీ", "ಡೆಲಿವರಿ"),
+    "Waiting Time": ("wait", "waited", "waiting", "minutes", "reservation", "late", "delay", "delayed", "slow", "seating", "queue", "தாமதம்", "इंतजार", "ఆలస్యం", "ಕಾಯುವ"),
 }
 
 

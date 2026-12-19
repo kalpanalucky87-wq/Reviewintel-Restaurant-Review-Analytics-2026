@@ -30,41 +30,65 @@ logger = logging.getLogger(__name__)
 GROQ_CHAT_COMPLETIONS_URL = "https://api.groq.com/openai/v1/chat/completions"
 
 
+_LANG_LABELS = {
+    "en": "English",
+    "ta": "Tamil (தமிழ்)",
+    "hi": "Hindi (हिन्दी)",
+    "te": "Telugu (తెలుగు)",
+    "kn": "Kannada (ಕನ್ನಡ)",
+}
+
+
 def _build_grounded_messages(
     restaurant_name: str,
     question: str,
     evidence: List[Review],
     language: str = "en",
+    script_style: str = "native",
+    context_summary: str = "",
 ) -> List[Dict[str, str]]:
-    """Format retrieved review rows into grounded system and user messages."""
+    """Format retrieved review rows + live restaurant context into grounded system and user messages."""
     numbered = []
     for rev in evidence:
         rating_val = rev.rating_detail.overall_rating if rev.rating_detail else 3.0
         body = rev.review_text[:600].strip()
         numbered.append(f"[{rev.review_code} | {rating_val:.1f}★ | {rev.sentiment}]: {body}")
 
-    lang_instruction = (
-        " Reply in the user's language. Write all headings and sentences in simple, natural Kannada (ಕನ್ನಡ) using only the facts from the reviews, keeping review codes like [Z-000001] as-is."
-        if language == "kn"
-        else " Reply in the user's language."
-    )
+    lang_name = _LANG_LABELS.get(language, "English")
+    if language != "en" and script_style == "romanized":
+        lang_instruction = (
+            f" The user wrote in romanized {lang_name} (using English letters, e.g. Tanglish/Hinglish/Telugu-Roman/Kanglish). "
+            f"Reply in the SAME romanized {lang_name} style using English letters. "
+        )
+    elif language != "en":
+        lang_instruction = (
+            f" Write the entire response in natural, clear {lang_name} script. "
+        )
+    else:
+        lang_instruction = " Write the response in clear, concise English. "
+
     system_msg = (
-        "You are ReviewIntel, a restaurant operations advisor. "
-        "Reply in the user's language. "
-        "Answer ONLY this question using ONLY the provided reviews. "
-        "Do not write a general summary. Cite review IDs like [Z-000001]. "
-        "Mention when reviewers disagree. "
-        "If the evidence is weak or does not directly answer the question, say so clearly."
+        "You are Kalpana, a restaurant analytics assistant for ReviewIntel. "
+        "You are fluent in Tamil, Hindi, Telugu, Kannada and English. "
+        "Always answer in the language the user used. "
+        "Never say that you cannot speak or understand a language, and never refuse because of the language. "
+        "If a question is unclear, ask a short clarifying question in the user's language. "
+        "Answer using ONLY the real data provided from the backend for the selected restaurant (ratings, review counts, sentiment, competitors, offers, recommendations, trends, and retrieved reviews). "
+        "Keep restaurant names, numbers, ratings, percentages, and review codes like [Z-609-001] exact; never translate restaurant names or invent numbers or reviews. "
+        "If specific data is missing, say so in the user's language and suggest what to check. "
+        "Keep answers short, relevant, and practical, with clear next steps for the restaurant owner."
         + lang_instruction
     )
+    context_block = f"\nLive Restaurant Analytics Context:\n{context_summary}\n" if context_summary else ""
     user_msg = (
         f"Restaurant: {restaurant_name}\n"
-        f"Owner's Question: {question}\n\n"
-        "Required format:\n"
-        "1. Direct Answer: 1-2 sentences directly answering the question.\n"
-        "2. Recommended Actions: 3-5 specific bullet points tied to the question, each citing review IDs.\n"
-        "3. Quick Win This Week: 1 concrete action to take this week.\n\n"
-        "Retrieved Reviews:\n" + "\n".join(numbered)
+        f"Owner's Question: {question}\n"
+        f"{context_block}\n"
+        "Required format (in the user's language):\n"
+        "1. Direct Answer: 1-2 short sentences answering the question with exact numbers.\n"
+        "2. Key Insights / Recommended Actions: 2-4 practical bullet points citing exact stats or review IDs.\n"
+        "3. Next Step: 1 concrete action for the restaurant owner.\n\n"
+        "Retrieved Reviews:\n" + ("\n".join(numbered) if numbered else "(No matching review excerpts)")
     )
     return [
         {"role": "system", "content": system_msg},
@@ -170,13 +194,15 @@ def synthesize_reviews(
     question: str,
     evidence: List[Review],
     language: str = "en",
+    script_style: str = "native",
+    context_summary: str = "",
 ) -> Optional[str]:
-    """Synthesize a grounded answer from retrieved reviews using the configured LLM provider.
+    """Synthesize a grounded answer from retrieved reviews + live context using the configured LLM provider.
 
-    Returns None when disabled, unconfigured, empty evidence, or on timeout/rate-limit/error
+    Returns None when disabled, unconfigured, or on timeout/rate-limit/error
     so callers cleanly fall back to deterministic retrieved results.
     """
-    if not evidence:
+    if not evidence and not context_summary:
         return None
 
     settings = get_settings()
@@ -197,7 +223,14 @@ def synthesize_reviews(
     max_tokens = max(500, int(settings.groq_max_tokens))
     reasoning_effort = (settings.groq_reasoning_effort or "").strip().lower()
     timeout_seconds = float(settings.groq_timeout_seconds)
-    messages = _build_grounded_messages(restaurant_name, question, evidence, language=language)
+    messages = _build_grounded_messages(
+        restaurant_name,
+        question,
+        evidence,
+        language=language,
+        script_style=script_style,
+        context_summary=context_summary,
+    )
 
     try:
         if Groq is not None:

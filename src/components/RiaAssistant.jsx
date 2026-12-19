@@ -20,8 +20,25 @@ import {
   saveMuteState,
   saveVoiceName,
   speakKalpaText,
+  SPEECH_LANG_CODES,
   stopKalpaSpeech,
 } from '../utils/kalpaSpeech';
+
+const LANGUAGE_OPTIONS = [
+  { id: 'en', label: 'English' },
+  { id: 'ta', label: 'தமிழ்' },
+  { id: 'hi', label: 'हिन्दी' },
+  { id: 'te', label: 'తెలుగు' },
+  { id: 'kn', label: 'ಕನ್ನಡ' },
+];
+
+function detectClientScriptLang(text = '', fallback = 'en') {
+  if (/[\u0B80-\u0BFF]/.test(text)) return 'ta';
+  if (/[\u0900-\u097F]/.test(text)) return 'hi';
+  if (/[\u0C00-\u0C7F]/.test(text)) return 'te';
+  if (/[\u0C80-\u0CFF]/.test(text)) return 'kn';
+  return fallback || 'en';
+}
 import {
   buildComparisonReport,
   buildOwnerGuidanceReport,
@@ -732,7 +749,7 @@ export function RiaAssistant({
     setMessages((prev) => [...prev, { id: `u-${Date.now()}`, role: 'user', text: trimmed, quotes: [] }]);
     setLoadingAi(true);
     const hasToken = Boolean(getStoredToken());
-    const effectiveLang = /[\u0C80-\u0CFF]/.test(trimmed) ? 'kn' : lang;
+    const effectiveLang = detectClientScriptLang(trimmed, lang);
 
     try {
       if (hasToken && restaurantId) {
@@ -911,7 +928,7 @@ export function RiaAssistant({
 
     try {
       const recognition = new SpeechRecognition();
-      recognition.lang = lang === 'kn' ? 'kn-IN' : 'en-IN';
+      recognition.lang = SPEECH_LANG_CODES[lang] || 'en-IN';
       recognition.interimResults = true;
       recognition.continuous = false;
 
@@ -1169,30 +1186,18 @@ export function RiaAssistant({
               </div>
             </div>
             <div className="flex items-center gap-1 shrink-0">
-              <div
-                role="group"
+              <select
                 aria-label="Language switch"
-                className="inline-flex items-center rounded-lg bg-white/10 p-0.5 border border-white/20 mr-1"
+                value={lang}
+                onChange={(e) => handleLanguageChange(e.target.value)}
+                className="rounded-lg bg-white/15 text-white border border-white/25 px-2 py-1 text-[11px] font-semibold focus:outline-none cursor-pointer mr-1"
               >
-                <button
-                  type="button"
-                  onClick={() => handleLanguageChange('en')}
-                  className={`px-1.5 py-0.5 rounded text-[11px] font-semibold transition-colors ${
-                    lang === 'en' ? 'bg-white text-[#172554]' : 'text-white/85 hover:text-white'
-                  }`}
-                >
-                  English
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleLanguageChange('kn')}
-                  className={`px-1.5 py-0.5 rounded text-[11px] font-semibold transition-colors ${
-                    lang === 'kn' ? 'bg-white text-[#172554]' : 'text-white/85 hover:text-white'
-                  }`}
-                >
-                  ಕನ್ನಡ
-                </button>
-              </div>
+                {LANGUAGE_OPTIONS.map((opt) => (
+                  <option key={opt.id} value={opt.id} className="bg-[#1b1220] text-white">
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
               <button
                 type="button"
                 onClick={() => setShowVoiceSettings((prev) => !prev)}
@@ -1305,7 +1310,7 @@ export function RiaAssistant({
                               setVoiceUnavailable(false);
                               speakKalpaText(msg.text, {
                                 muted: false,
-                                lang: /[\u0C80-\u0CFF]/.test(msg.text) ? 'kn' : lang,
+                                lang: detectClientScriptLang(msg.text, lang),
                                 voiceName: selectedVoice,
                                 onUnavailable: () => setVoiceUnavailable(true),
                                 onStart: () => setIsSpeaking(true),
