@@ -3,7 +3,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from sqlalchemy import text
+from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
 from app.api.agentic import router as agentic_router
@@ -23,7 +23,8 @@ from app.api.sentiment import router as sentiment_router
 from app.core.config import get_settings
 from app.db.auth_store import init_auth_db
 from app.db.base import Base
-from app.db.session import engine, get_db
+from app.db.session import SessionLocal, engine, get_db
+from app.models import Restaurant
 from app.models.agentic import AgentActivityLog, AgentTask
 from app.models.ambience import AmbienceSuggestion
 from app.models.health import (
@@ -51,28 +52,12 @@ settings = get_settings()
 async def lifespan(_app: FastAPI):
     init_auth_db()
     try:
-        Base.metadata.create_all(
-            bind=engine,
-            tables=[
-                AgentTask.__table__,
-                AgentActivityLog.__table__,
-                CustomerFeedback.__table__,
-                BusinessReport.__table__,
-                ReportSchedule.__table__,
-                MenuItem.__table__,
-                MenuReviewState.__table__,
-                ReviewDishExtraction.__table__,
-                MenuExtractionJob.__table__,
-                CustomerRequestState.__table__,
-                MenuDishIdea.__table__,
-                ReviewReply.__table__,
-                RestaurantOffer.__table__,
-                AmbienceSuggestion.__table__,
-                BusinessAssumptionState.__table__,
-                BusinessActionTask.__table__,
-                BusinessChecklistItem.__table__,
-            ],
-        )
+        Base.metadata.create_all(bind=engine)
+        with SessionLocal() as db:
+            existing_count = db.scalar(select(func.count(Restaurant.id))) or 0
+            if existing_count == 0:
+                from seed import seed_database
+                seed_database(db)
     except Exception:
         # Allows isolated unit tests with overridden DB sessions to boot cleanly.
         pass

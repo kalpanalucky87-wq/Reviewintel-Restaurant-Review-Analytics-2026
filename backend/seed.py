@@ -47,9 +47,12 @@ def seed_database(db: Session) -> None:
         db.flush()
 
     restaurants_by_slug = {}
-    for slug, name, short_name in [
-        ("harbor-hearth", "Harbor & Hearth Bistro", "Harbor & Hearth"),
-        ("harbor-hearth-ballard", "Harbor & Hearth — Ballard", "Ballard Annex"),
+    for slug, name, short_name, region in [
+        ("harbor-hearth", "Harbor & Hearth Bistro", "Harbor & Hearth", "Seattle, WA"),
+        ("harbor-hearth-ballard", "Harbor & Hearth — Ballard", "Ballard Annex", "Seattle, WA"),
+        ("zomato-609", "Mane Thindi", "Mane Thindi", "Bangalore"),
+        ("zomato-4", "Biriyani Nights (New BEL Road)", "Biriyani Nights", "Bangalore"),
+        ("zomato-21", "Truffles (Koramangala 5th Block)", "Truffles", "Bangalore"),
     ]:
         rest = db.scalar(select(Restaurant).where(Restaurant.slug == slug))
         if not rest:
@@ -58,13 +61,26 @@ def seed_database(db: Session) -> None:
                 owner_id=user.id,
                 name=name,
                 short_name=short_name,
-                region="Seattle, WA",
+                region=region,
             )
             db.add(rest)
             db.flush()
         restaurants_by_slug[slug] = rest
 
-    for code, slug, text, rating, sentiment, aspects, q_status, rev_date in SEED_REVIEWS:
+    zomato_seed_reviews = [
+        ("Z-60901", "zomato-609", "Crispy masala dosa and filter coffee were awesome, quick morning service.", 5.0, "Positive", ["Food Quality", "Taste", "Staff Behaviour"], "Verified", date(2026, 11, 28)),
+        ("Z-60902", "zomato-609", "Idli vada combo was fresh and hot, sambar tasted slightly sweet.", 4.0, "Positive", ["Taste", "Food Quality"], "Verified", date(2026, 11, 22)),
+        ("Z-60903", "zomato-609", "Good South Indian breakfast spot in Bangalore, seating gets crowded on weekends.", 4.0, "Positive", ["Food Quality", "Waiting Time"], "Verified", date(2026, 11, 15)),
+        ("Z-60904", "zomato-609", "Tables needed faster cleaning during peak hours though dosa was tasty.", 3.0, "Neutral", ["Cleanliness", "Taste"], "Verified", date(2026, 10, 29)),
+        ("Z-60905", "zomato-609", "Filter coffee was lukewarm and waited 25 minutes for parcel.", 2.0, "Negative", ["Waiting Time", "Taste"], "Verified", date(2026, 10, 12)),
+        ("Z-40001", "zomato-4", "Chicken biryani and kabab combo were flavorful and generous portions.", 4.5, "Positive", ["Food Quality", "Taste"], "Verified", date(2026, 11, 26)),
+        ("Z-40002", "zomato-4", "Delivery took 50 minutes and biryani arrived cold.", 2.0, "Negative", ["Delivery", "Waiting Time"], "Verified", date(2026, 11, 18)),
+        ("Z-40003", "zomato-4", "Good late night biryani option on New BEL Road.", 4.0, "Positive", ["Food Quality", "Price"], "Verified", date(2026, 10, 20)),
+        ("Z-21001", "zomato-21", "All American cheese burger and ferrero rocher shake are unbeatable!", 5.0, "Positive", ["Food Quality", "Taste"], "Verified", date(2026, 11, 29)),
+        ("Z-21002", "zomato-21", "Long queue outside on Friday evening, but staff managed it politely.", 3.5, "Neutral", ["Waiting Time", "Staff Behaviour"], "Verified", date(2026, 11, 10)),
+    ]
+
+    for code, slug, text, rating, sentiment, aspects, q_status, rev_date in SEED_REVIEWS + zomato_seed_reviews:
         existing = db.scalar(select(Review).where(Review.review_code == code))
         if existing:
             continue

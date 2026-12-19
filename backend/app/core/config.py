@@ -13,6 +13,7 @@ class Settings(BaseSettings):
     app_name: str = "ReviewIntel API"
     environment: str = "development"
     database_url: str = "postgresql+psycopg://postgres:postgres@localhost:5432/reviewintel"
+    database_path: str = ""
     auth_sqlite_path: str = str(BASE_DIR / "users.db")
     jwt_secret_key: str = "reviewintel-dev-secret-change-in-production-2026-key"
     jwt_algorithm: str = "HS256"

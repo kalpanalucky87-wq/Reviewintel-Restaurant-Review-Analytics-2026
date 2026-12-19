@@ -7,13 +7,16 @@ from pathlib import Path
 import sqlite3
 from typing import Any, Dict, Optional
 
-from app.core.config import get_settings
+from app.core.config import BASE_DIR, get_settings
 from app.core.security import hash_password
 
 
 def get_auth_db_path() -> Path:
     """Return the configured local SQLite file path for user accounts."""
-    return Path(get_settings().auth_sqlite_path)
+    s = get_settings()
+    if (s.database_path or "").strip() and s.auth_sqlite_path == str(BASE_DIR / "users.db"):
+        return Path(s.database_path).parent / "users.db"
+    return Path(s.auth_sqlite_path)
 
 
 def _connect(db_path: Optional[Path] = None) -> sqlite3.Connection:
