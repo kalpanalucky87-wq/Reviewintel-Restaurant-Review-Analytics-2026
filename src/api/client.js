@@ -152,7 +152,12 @@ export function normalizeReview(apiReview) {
     restaurantId: apiReview.restaurant_id,
     text: apiReview.review_text,
     rating: apiReview.rating,
-    sentiment: apiReview.sentiment,
+    sentiment: apiReview.ai_classification || apiReview.sentiment,
+    aiClassification: apiReview.ai_classification || null,
+    aiReplyDraft: apiReview.ai_reply_draft || '',
+    aiTopics: apiReview.ai_topics || [],
+    aiLanguage: apiReview.ai_language || '',
+    aiIsPosted: Boolean(apiReview.ai_is_posted),
     aspects: apiReview.aspects || [],
     aspectSummary: apiReview.aspect_summary || 'General',
     qualityStatus: apiReview.quality_status || 'Verified',
@@ -938,5 +943,15 @@ export async function generateAiReviewReplyApi(reviewId, { regenerate = false } 
   return request(`/api/reviews/${encodeURIComponent(reviewId)}/ai-reply`, {
     method: 'POST',
     body: JSON.stringify({ regenerate: Boolean(regenerate) }),
+  });
+}
+
+export async function generateAiRepliesBatchApi(restaurantId, batchSize = 20) {
+  return request('/api/reviews/ai-batch', {
+    method: 'POST',
+    body: JSON.stringify({
+      restaurant_id: Number(restaurantId),
+      batch_size: Number(batchSize),
+    }),
   });
 }

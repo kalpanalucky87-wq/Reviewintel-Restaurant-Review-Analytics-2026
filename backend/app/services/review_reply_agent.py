@@ -1,13 +1,19 @@
-"""AI Review Reply Agent for analyzing a review and drafting an owner reply."""
+"""AI Review Reply Agent for classifying reviews (including Spam) and drafting owner replies."""
 
 from __future__ import annotations
 
 import json
 import re
-from typing import Any, Dict, List, Optional
+from collections import Counter
+from datetime import datetime, timezone
+from typing import Any, Dict, List, Optional, Set
 
-from app.models import Review
+from sqlalchemy import select
+from sqlalchemy.orm import Session, joinedload
+
+from app.models import Review, ReviewAiState
 from app.services.llm_client import generate_chat_completion
+from app.services.review_metrics import scoped_review_filters
 
 ALLOWED_TOPICS = (
     "Food Quality",
@@ -46,6 +52,16 @@ _SCRIPT_RANGES = (
     ("Telugu", re.compile(r"[\u0C00-\u0C7F]")),
 )
 
+_URL_RE = re.compile(r"(https?://|www\.|\b[a-z0-9-]+\.(com|in|net|org|io|ly|co)\b)", re.IGNORECASE)
+_PHONE_RE = re.compile(r"(?:\+?\d[\d\s\-()]{8,}\d)")
+_PROMO_RE = re.compile(
+    r"\b(promo\s*code|discount\s*code|earn\s*money|work\s*from\s*home|crypto|bitcoin|forex|casino|betting|"
+    r"click\s*here|visit\s*my\s*profile|dm\s*me|whatsapp\s*me|subscribe\s*to\s*my|follow\s*for\s*follow|"
+    r"free\s*followers|buy\s*now|limited\s*offer\s*link|loan\s*approved)\b",
+    re.IGNORECASE,
+)
+_REPEATED_CHAR_RE = re.compile(r"(.)\1{5,}")
+
 
 def detect_review_language(text: str) -> str:
     """Detect review language among English, Kannada, Hindi, Tamil, and Telugu."""
@@ -56,6 +72,32 @@ def detect_review_language(text: str) -> str:
         if pattern.search(sample):
             return lang
     return "English"
+
+
+def normalize_for_duplicate_check(text: str) -> str:
+    return re.sub(r"\s+", " ", re.sub(r"[^a-z0-9\u0900-\u0CFF]+", " ", (text or "").lower())).strip()
+
+
+def is_heuristic_spam(review: Review, duplicate_texts: Optional[Set[str]] = None) -> bool:
+    """Detect obvious spam: links, phone numbers, ads/promos, gibberish, or copy-pasted duplicates."""
+    text = (review.review_text or "").strip()
+    if len(text) < 4:
+        return True
+    if _URL_RE.search(text) or _PHONE_RE.search(text) or _PROMO_RE.search(text):
+        return True
+    if _REPEATED_CHAR_RE.search(text):
+        return True
+    # Mostly punctuation/symbols or random keyboard smash
+    alpha_chars = sum(1 for ch in text if ch.isalpha())
+    if len(text) >= 8 and alpha_chars / max(1, len(text)) < 0.35:
+        return True
+    if duplicate_texts:
+        norm = normalize_for_duplicate_check(text)
+        if len(norm) >= 12 and norm in duplicate_texts:
+            return True
+    if (review.quality_status or "").strip().lower() in ("spam", "suspected fake"):
+        return True
+    return False
 
 
 def extract_review_topics(review: Review) -> List[str]:
@@ -172,7 +214,6 @@ def _build_fallback_reply(
             "తదుపరి సారి మీకు మరింత మెరుగైన అనుభవాన్ని అందించడానికి కృషి చేస్తాము."
         )
 
-    # English default
     if sentiment == "Positive":
         return (
             f"Thank you so much for dining with us at {restaurant_name} and sharing your kind words! "
@@ -217,83 +258,117 @@ def analyze_and_generate_reply(
     review: Review,
     *,
     regenerate: bool = False,
+    duplicate_texts: Optional[Set[str]] = None,
+    use_llm: bool = True,
 ) -> Dict[str, Any]:
-    """Analyze a review's sentiment/topics/language and generate an owner reply."""
+    """Classify a review (Positive/Neutral/Negative/Spam) and generate an owner reply when not Spam."""
     rating = float(review.rating_detail.overall_rating) if review.rating_detail else 3.0
-    sentiment = resolve_sentiment(rating, review.sentiment)
     topics = extract_review_topics(review)
     language = detect_review_language(review.review_text)
     restaurant_name = review.restaurant.short_name if review.restaurant else "our restaurant"
 
-    system_prompt = (
-        "You are an AI review-reply agent writing public replies on behalf of a restaurant owner.\n"
-        "Analyze the review's sentiment (Positive, Neutral, or Negative), rating (1-5), "
-        "and main topics from ONLY: Food Quality, Taste, Staff Behaviour, Service Speed, Price, Cleanliness.\n\n"
-        "Strict Reply Rules:\n"
-        "1. If POSITIVE (rating 4-5): write a warm thank-you reply, mention the specific things the customer praised (e.g. dish or staff), say we are grateful, and invite them to visit again.\n"
-        "2. If NEGATIVE (rating 1-2): write a sincere apology, mention the specific problem they raised, take responsibility without making excuses, say what we will do to improve, and invite them back. Never be defensive or argue.\n"
-        "3. If NEUTRAL (rating 3): thank them for the feedback, acknowledge both the good and the bad points, and promise to improve.\n"
-        "4. Length: 2-4 sentences, polite, professional, and personal. Use the reviewer's first name only if it appears in the review. Do NOT copy the review text word-for-word, and do NOT promise refunds, discounts, or freebies.\n"
-        "5. Language: reply in the exact same language as the review (English, Kannada, Hindi, Tamil, or Telugu).\n\n"
-        "Return ONLY valid JSON with keys:\n"
-        '{"sentiment":"Positive|Neutral|Negative","topics":["..."],"language":"English|Kannada|Hindi|Tamil|Telugu","reply":"..."}'
-    )
-    user_prompt = (
-        f"Restaurant: {restaurant_name}\n"
-        f"Rating: {rating:.1f}/5\n"
-        f"Detected Language: {language}\n"
-        f"Initial Topics: {', '.join(topics)}\n"
-        f"Review Text: {review.review_text.strip()[:1200]}\n"
-        + ("Please use fresh, varied wording." if regenerate else "")
-    )
-
-    raw_llm = generate_chat_completion(
-        [
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": user_prompt},
-        ],
-        temperature=0.68 if regenerate else 0.45,
-        max_tokens=420,
-    )
-    parsed = _parse_agent_json(raw_llm)
-
-    if parsed and isinstance(parsed.get("reply"), str) and parsed["reply"].strip():
-        llm_sent = str(parsed.get("sentiment") or "").strip().capitalize()
-        final_sentiment = llm_sent if llm_sent in ("Positive", "Neutral", "Negative") else sentiment
-        raw_topics = parsed.get("topics")
-        if isinstance(raw_topics, list):
-            cleaned_topics = [t for t in raw_topics if t in ALLOWED_TOPICS]
-            final_topics = cleaned_topics[:4] if cleaned_topics else topics
-        else:
-            final_topics = topics
-        llm_lang = str(parsed.get("language") or "").strip().capitalize()
-        final_lang = language if language != "English" else (
-            llm_lang if llm_lang in ("English", "Kannada", "Hindi", "Tamil", "Telugu") else language
-        )
-        reply_text = parsed["reply"].strip()
-        # Ensure non-English script reviews actually get a reply in that script
-        if final_lang != "English":
-            script_pat = dict(_SCRIPT_RANGES).get(final_lang)
-            if script_pat and not script_pat.search(reply_text):
-                reply_text = _build_fallback_reply(
-                    sentiment=final_sentiment,
-                    topics=final_topics,
-                    language=final_lang,
-                    restaurant_name=restaurant_name,
-                )
+    if is_heuristic_spam(review, duplicate_texts=duplicate_texts):
         return {
             "review_id": review.id,
-            "sentiment": final_sentiment,
+            "sentiment": "Spam",
+            "classification": "Spam",
+            "is_spam": True,
             "rating": round(rating, 1),
-            "topics": final_topics,
-            "language": final_lang,
-            "reply": reply_text,
-            "used_llm": True,
+            "topics": [],
+            "language": language,
+            "reply": "",
+            "used_llm": False,
         }
+
+    sentiment = resolve_sentiment(rating, review.sentiment)
+
+    if use_llm:
+        system_prompt = (
+            "You are an AI review-reply agent writing public replies on behalf of a restaurant owner.\n"
+            "First classify the review into ONE of: Positive, Neutral, Negative, or Spam.\n"
+            "Spam means: ads or promotions, links or phone numbers, random or meaningless text, repeated or copy-pasted text, off-topic content not about the restaurant, or fake-looking reviews.\n"
+            "If Spam: set sentiment=\"Spam\", reply=\"\", and topics=[].\n"
+            "If NOT Spam, extract main topics from ONLY: Food Quality, Taste, Staff Behaviour, Service Speed, Price, Cleanliness, and follow these reply rules:\n"
+            "1. POSITIVE (rating 4-5): warm thank-you reply mentioning what the customer praised, expressing gratitude, and inviting them back.\n"
+            "2. NEUTRAL (rating 3): thank them, acknowledge both the good and the bad points, and promise to improve.\n"
+            "3. NEGATIVE (rating 1-2): sincere apology mentioning their specific problem, taking responsibility without excuses, saying how we will improve, and inviting them back. Never be defensive or argue.\n"
+            "4. Length: 2-4 sentences, polite, professional, and personal. Use the reviewer's name if available in the review. Do NOT copy the review text word-for-word, and do NOT promise refunds or discounts.\n"
+            "5. Language: reply in the exact same language as the review (English, Kannada, Hindi, Tamil, or Telugu).\n\n"
+            "Return ONLY valid JSON with keys:\n"
+            '{"sentiment":"Positive|Neutral|Negative|Spam","topics":["..."],"language":"English|Kannada|Hindi|Tamil|Telugu","reply":"..."}'
+        )
+        user_prompt = (
+            f"Restaurant: {restaurant_name}\n"
+            f"Rating: {rating:.1f}/5\n"
+            f"Detected Language: {language}\n"
+            f"Initial Topics: {', '.join(topics)}\n"
+            f"Review Text: {review.review_text.strip()[:1200]}\n"
+            + ("Please use fresh, varied wording." if regenerate else "")
+        )
+
+        raw_llm = generate_chat_completion(
+            [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt},
+            ],
+            temperature=0.68 if regenerate else 0.45,
+            max_tokens=420,
+        )
+        parsed = _parse_agent_json(raw_llm)
+
+        if parsed:
+            llm_sent = str(parsed.get("sentiment") or "").strip().capitalize()
+            if llm_sent == "Spam":
+                return {
+                    "review_id": review.id,
+                    "sentiment": "Spam",
+                    "classification": "Spam",
+                    "is_spam": True,
+                    "rating": round(rating, 1),
+                    "topics": [],
+                    "language": language,
+                    "reply": "",
+                    "used_llm": True,
+                }
+            if isinstance(parsed.get("reply"), str) and parsed["reply"].strip():
+                final_sentiment = llm_sent if llm_sent in ("Positive", "Neutral", "Negative") else sentiment
+                raw_topics = parsed.get("topics")
+                if isinstance(raw_topics, list):
+                    cleaned_topics = [t for t in raw_topics if t in ALLOWED_TOPICS]
+                    final_topics = cleaned_topics[:4] if cleaned_topics else topics
+                else:
+                    final_topics = topics
+                llm_lang = str(parsed.get("language") or "").strip().capitalize()
+                final_lang = language if language != "English" else (
+                    llm_lang if llm_lang in ("English", "Kannada", "Hindi", "Tamil", "Telugu") else language
+                )
+                reply_text = parsed["reply"].strip()
+                if final_lang != "English":
+                    script_pat = dict(_SCRIPT_RANGES).get(final_lang)
+                    if script_pat and not script_pat.search(reply_text):
+                        reply_text = _build_fallback_reply(
+                            sentiment=final_sentiment,
+                            topics=final_topics,
+                            language=final_lang,
+                            restaurant_name=restaurant_name,
+                        )
+                return {
+                    "review_id": review.id,
+                    "sentiment": final_sentiment,
+                    "classification": final_sentiment,
+                    "is_spam": False,
+                    "rating": round(rating, 1),
+                    "topics": final_topics,
+                    "language": final_lang,
+                    "reply": reply_text,
+                    "used_llm": True,
+                }
 
     return {
         "review_id": review.id,
         "sentiment": sentiment,
+        "classification": sentiment,
+        "is_spam": False,
         "rating": round(rating, 1),
         "topics": topics,
         "language": language,
@@ -304,4 +379,111 @@ def analyze_and_generate_reply(
             restaurant_name=restaurant_name,
         ),
         "used_llm": False,
+    }
+
+
+def upsert_review_ai_state(
+    db: Session,
+    review: Review,
+    result: Dict[str, Any],
+    *,
+    commit: bool = True,
+) -> ReviewAiState:
+    """Persist or update the AI classification and draft reply for a review."""
+    now = datetime.now(timezone.utc)
+    state = db.scalar(select(ReviewAiState).where(ReviewAiState.review_id == review.id))
+    if state is None:
+        state = ReviewAiState(
+            review_id=review.id,
+            restaurant_id=review.restaurant_id,
+            classification=str(result["classification"]),
+            topics=list(result.get("topics") or []),
+            language=str(result.get("language") or "English"),
+            draft_reply=str(result.get("reply") or ""),
+            is_posted=False,
+            updated_at=now,
+        )
+        db.add(state)
+    else:
+        state.classification = str(result["classification"])
+        state.topics = list(result.get("topics") or [])
+        state.language = str(result.get("language") or "English")
+        state.draft_reply = str(result.get("reply") or "")
+        state.updated_at = now
+    if commit:
+        db.commit()
+        db.refresh(state)
+    return state
+
+
+def process_reviews_batch(
+    db: Session,
+    restaurant_id: int,
+    *,
+    batch_size: int = 20,
+) -> Dict[str, Any]:
+    """Process up to `batch_size` unanalyzed reviews for a restaurant and save results in DB."""
+    all_reviews: List[Review] = (
+        db.scalars(
+            select(Review)
+            .options(joinedload(Review.rating_detail), joinedload(Review.restaurant))
+            .where(*scoped_review_filters(restaurant_id))
+            .order_by(Review.id.asc())
+        )
+        .unique()
+        .all()
+    )
+    total_reviews = len(all_reviews)
+    if total_reviews == 0:
+        return {
+            "total_reviews": 0,
+            "processed_count": 0,
+            "newly_processed": 0,
+            "remaining": 0,
+            "completed": True,
+        }
+
+    review_ids = [r.id for r in all_reviews]
+    existing_ids = set(
+        db.scalars(
+            select(ReviewAiState.review_id).where(ReviewAiState.review_id.in_(review_ids))
+        ).all()
+    )
+    pending = [r for r in all_reviews if r.id not in existing_ids]
+    if not pending:
+        return {
+            "total_reviews": total_reviews,
+            "processed_count": total_reviews,
+            "newly_processed": 0,
+            "remaining": 0,
+            "completed": True,
+        }
+
+    # Detect copy-pasted / repeated review texts across the restaurant
+    norm_counts = Counter(
+        normalize_for_duplicate_check(r.review_text)
+        for r in all_reviews
+        if len(normalize_for_duplicate_check(r.review_text)) >= 12
+    )
+    duplicate_texts = {txt for txt, cnt in norm_counts.items() if cnt >= 2}
+
+    chunk = pending[: max(1, min(50, int(batch_size)))]
+    for rev in chunk:
+        res = analyze_and_generate_reply(
+            rev,
+            regenerate=False,
+            duplicate_texts=duplicate_texts,
+            use_llm=True,
+        )
+        upsert_review_ai_state(db, rev, res, commit=False)
+
+    db.commit()
+    processed_count = len(existing_ids) + len(chunk)
+    remaining = max(0, total_reviews - processed_count)
+    return {
+        "total_reviews": total_reviews,
+        "processed_count": processed_count,
+        "newly_processed": len(chunk),
+        "remaining": remaining,
+        "completed": remaining == 0,
     }

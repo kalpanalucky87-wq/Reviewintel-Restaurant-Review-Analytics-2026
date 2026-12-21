@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session, joinedload
 
 from app.api.deps import get_current_user
 from app.db.session import get_db
-from app.models import CustomerFeedback, Restaurant, Review, ReviewRating, ReviewReply
+from app.models import CustomerFeedback, Restaurant, Review, ReviewAiState, ReviewRating, ReviewReply
 from app.schemas.review import (
     ReviewCreate,
     ReviewListResponse,
@@ -32,7 +32,10 @@ def _infer_sentiment(rating: float) -> str:
     return "Neutral"
 
 
-def _serialize_review(review: Review) -> ReviewOut:
+def _serialize_review(
+    review: Review,
+    ai_state: Optional[ReviewAiState] = None,
+) -> ReviewOut:
     rating_obj = review.rating_detail
     overall = rating_obj.overall_rating if rating_obj else 3.0
     aspects = list(review.aspects or [])
@@ -61,6 +64,11 @@ def _serialize_review(review: Review) -> ReviewOut:
         food_quality=food_val,
         service_quality=service_val,
         cleanliness=clean_val,
+        ai_classification=ai_state.classification if ai_state else None,
+        ai_reply_draft=ai_state.draft_reply if ai_state else None,
+        ai_topics=list(ai_state.topics or []) if ai_state else [],
+        ai_language=ai_state.language if ai_state else None,
+        ai_is_posted=bool(ai_state.is_posted) if ai_state else False,
     )
 
 
@@ -95,22 +103,31 @@ def _query_and_filter_reviews(
     start_date: Optional[date] = None,
     end_date: Optional[date] = None,
     review_ids_filter: Optional[set] = None,
+    ai_states_by_review: Optional[Dict[int, ReviewAiState]] = None,
 ) -> ReviewListResponse:
     replied_set = replied_ids or set()
+    ai_map = ai_states_by_review or {}
+
+    def _effective_sentiment(rev: Review) -> str:
+        st = ai_map.get(rev.id)
+        return st.classification if st and st.classification else rev.sentiment
+
     needs_reply_count = sum(
         1
         for r in rows
         if r.id not in replied_set
+        and _effective_sentiment(r) != "Spam"
         and (
-            r.sentiment == "Negative"
+            _effective_sentiment(r) == "Negative"
             or (r.rating_detail is not None and r.rating_detail.overall_rating <= 2.5)
         )
     )
     sentiment_counts = {
         "All": len(rows),
-        "Positive": sum(1 for r in rows if r.sentiment == "Positive"),
-        "Negative": sum(1 for r in rows if r.sentiment == "Negative"),
-        "Neutral": sum(1 for r in rows if r.sentiment == "Neutral"),
+        "Positive": sum(1 for r in rows if _effective_sentiment(r) == "Positive"),
+        "Negative": sum(1 for r in rows if _effective_sentiment(r) == "Negative"),
+        "Neutral": sum(1 for r in rows if _effective_sentiment(r) == "Neutral"),
+        "Spam": sum(1 for r in rows if _effective_sentiment(r) == "Spam"),
         "needs_reply": needs_reply_count,
     }
 
@@ -119,7 +136,7 @@ def _query_and_filter_reviews(
     for r in rows:
         if review_ids_filter is not None and r.id not in review_ids_filter:
             continue
-        if sentiment != "All" and r.sentiment != sentiment:
+        if sentiment != "All" and _effective_sentiment(r) != sentiment:
             continue
         if aspect and aspect != "All Aspects (8)":
             review_aspects = r.aspects or []
@@ -177,7 +194,7 @@ def _query_and_filter_reviews(
     paged = filtered[start : start + page_size]
 
     return ReviewListResponse(
-        items=[_serialize_review(r) for r in paged],
+        items=[_serialize_review(r, ai_map.get(r.id)) for r in paged],
         total=total,
         page=page,
         page_size=page_size,
@@ -315,6 +332,10 @@ def list_reviews(
                 select(ReviewReply.review_id).where(ReviewReply.restaurant_id == restaurant_id)
             ).all()
         )
+        ai_rows = db.scalars(
+            select(ReviewAiState).where(ReviewAiState.restaurant_id == restaurant_id)
+        ).all()
+        ai_states_by_review = {st.review_id: st for st in ai_rows}
         parsed_review_ids = None
         if review_ids:
             parsed_review_ids = {
@@ -338,6 +359,7 @@ def list_reviews(
             start_date=start_date,
             end_date=end_date,
             review_ids_filter=parsed_review_ids,
+            ai_states_by_review=ai_states_by_review,
         )
 
     # Fallback when no restaurant_id supplied: query paginated across Zomato reviews

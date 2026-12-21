@@ -38,6 +38,7 @@ from app.models.health import (
 )
 from app.models.engagement import RestaurantOffer, ReviewReply
 from app.models.notification import Notification, NotificationPreference
+from app.models.review_ai import ReviewAiState
 from app.models.menu import (
     CustomerRequestState,
     MenuDishIdea,

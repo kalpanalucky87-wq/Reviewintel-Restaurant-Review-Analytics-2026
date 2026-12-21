@@ -15,6 +15,7 @@ import {
   fetchOffersApi,
   fetchRepliesApi,
   fetchReviewsApi,
+  generateAiRepliesBatchApi,
   generateAiReviewReplyApi,
   getStoredToken,
   saveReplyApi,
@@ -91,6 +92,9 @@ export function ReviewExplorerPage({
   const [aiReplyLoading, setAiReplyLoading] = useState(false);
   const [aiReplyMeta, setAiReplyMeta] = useState({ sentiment: '', topics: [], language: '' });
   const [replyCopied, setReplyCopied] = useState(false);
+  const [batchRunning, setBatchRunning] = useState(false);
+  const [batchProgress, setBatchProgress] = useState(null);
+  const [rowBusyId, setRowBusyId] = useState(null);
   const [loading, setLoading] = useState(false);
 
   const [addOpen, setAddOpen] = useState(false);
@@ -238,10 +242,78 @@ export function ReviewExplorerPage({
     } else if (pendingOfferText) {
       setSelectedOfferId(match.offer?.id || null);
       setReplyDraft(pendingOfferText);
+    } else if (review.aiReplyDraft) {
+      setSelectedOfferId(null);
+      setReplyDraft(review.aiReplyDraft);
+      setAiReplyMeta({
+        sentiment: review.aiClassification || review.sentiment || '',
+        topics: review.aiTopics?.length ? review.aiTopics : (review.aspects || []),
+        language: review.aiLanguage || '',
+      });
     } else {
       setSelectedOfferId(null);
       setReplyDraft('');
       runAiReplyAgent(review, { regenerate: false });
+    }
+  };
+
+  const handleGenerateAllReplies = async () => {
+    if (!restaurantId || batchRunning) return;
+    setBatchRunning(true);
+    setBatchProgress({ processed: 0, total: apiCounts.All || apiTotal || 0 });
+    try {
+      let done = false;
+      while (!done) {
+        const res = await generateAiRepliesBatchApi(restaurantId, 20);
+        setBatchProgress({
+          processed: res?.processed_count ?? 0,
+          total: res?.total_reviews ?? 0,
+        });
+        done = Boolean(res?.completed);
+        if (!done && (res?.newly_processed ?? 0) === 0) break;
+      }
+      await loadFromApi();
+    } catch {
+      await loadFromApi();
+    } finally {
+      setBatchRunning(false);
+    }
+  };
+
+  const handleRowRegenerate = async (review) => {
+    if (!review?.dbId || rowBusyId) return;
+    setRowBusyId(review.dbId);
+    try {
+      const res = await generateAiReviewReplyApi(review.dbId, { regenerate: true });
+      setApiItems((prev) =>
+        prev.map((item) =>
+          item.dbId === review.dbId
+            ? {
+                ...item,
+                sentiment: res?.classification || res?.sentiment || item.sentiment,
+                aiClassification: res?.classification || res?.sentiment || item.aiClassification,
+                aiReplyDraft: res?.reply || '',
+                aiTopics: res?.topics || item.aiTopics,
+                aiLanguage: res?.language || item.aiLanguage,
+              }
+            : item
+        )
+      );
+    } finally {
+      setRowBusyId(null);
+    }
+  };
+
+  const handleRowPost = async (review) => {
+    const draft = (review?.aiReplyDraft || '').trim();
+    if (!review?.dbId || !draft || rowBusyId) return;
+    setRowBusyId(review.dbId);
+    try {
+      const saved = await saveReplyApi(review.dbId, draft, null);
+      setRepliesByReviewId((prev) => ({ ...prev, [review.dbId]: saved }));
+      await loadFromApi();
+    } finally {
+      setRowBusyId(null);
     }
   };
 
@@ -329,6 +401,7 @@ export function ReviewExplorerPage({
     Positive: `Positive (${(apiCounts.Positive ?? 0).toLocaleString()})`,
     Negative: `Negative (${(apiCounts.Negative ?? 0).toLocaleString()})`,
     Neutral: `Neutral (${(apiCounts.Neutral ?? 0).toLocaleString()})`,
+    Spam: `Spam (${(apiCounts.Spam ?? 0).toLocaleString()})`,
   };
 
   const toggleNewAspect = (asp) => {
@@ -474,6 +547,28 @@ export function ReviewExplorerPage({
   return (
     <div className="flex flex-col gap-5 pb-[90px]">
       {/* Needs Reply Banner + Top Actions */}
+      {batchRunning && batchProgress && (
+        <div className="ri-card p-3.5 flex flex-col gap-2">
+          <div className="flex items-center justify-between text-xs font-label text-[var(--text-primary)]">
+            <span>Analyzing &amp; generating replies for all reviews...</span>
+            <span className="font-mono text-[var(--accent-primary)]">
+              {batchProgress.processed} / {batchProgress.total}
+            </span>
+          </div>
+          <div className="w-full h-2 rounded-full bg-[var(--chart-track)] overflow-hidden">
+            <div
+              className="h-full bg-[var(--accent-primary)] transition-all duration-300"
+              style={{
+                width: `${
+                  batchProgress.total > 0
+                    ? Math.min(100, Math.round((batchProgress.processed / batchProgress.total) * 100))
+                    : 0
+                }%`,
+              }}
+            />
+          </div>
+        </div>
+      )}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           {needsReplyCount > 0 ? (
@@ -507,6 +602,17 @@ export function ReviewExplorerPage({
             className="md:hidden"
           >
             Filters
+          </Button>
+          <Button
+            variant="secondary"
+            size="sm"
+            icon="auto_awesome"
+            onClick={handleGenerateAllReplies}
+            disabled={!restaurantId || apiTotal === 0 || batchRunning}
+          >
+            {batchRunning
+              ? `Generating (${batchProgress?.processed ?? 0}/${batchProgress?.total ?? 0})...`
+              : 'Generate replies for all reviews'}
           </Button>
           <Button
             variant="secondary"
@@ -575,6 +681,12 @@ export function ReviewExplorerPage({
                 label: pillLabels.Neutral,
                 activeCls: 'bg-neutral-sentiment text-on-neutral-sentiment dark:text-[#160a17] font-semibold',
                 idleCls: 'bg-neutral-sentiment-container text-on-neutral-sentiment-container',
+              },
+              {
+                key: 'Spam',
+                label: pillLabels.Spam,
+                activeCls: 'bg-negative text-on-negative dark:text-[#160a17] font-semibold',
+                idleCls: 'bg-negative-container text-on-negative-container',
               },
             ].map((pill) => {
               const active = sentimentFilter === pill.key;
@@ -854,7 +966,8 @@ export function ReviewExplorerPage({
               ) : (
                 displayedItems.map((review) => {
                   const ownerReply = repliesByReviewId[review.dbId];
-                  const isUrgent = !ownerReply && (review.sentiment === 'Negative' || Number(review.rating) <= 2.5);
+                  const isSpam = review.sentiment === 'Spam' || review.aiClassification === 'Spam';
+                  const isUrgent = !isSpam && !ownerReply && (review.sentiment === 'Negative' || Number(review.rating) <= 2.5);
                   const isExpanded = Boolean(expandedTextIds[review.dbId]);
                   const isLong =
                     (review.text || '').length > 120 ||
@@ -893,7 +1006,11 @@ export function ReviewExplorerPage({
                           {isExpanded ? 'Show less' : 'Read more'}
                         </button>
                       )}
-                      {ownerReply && (
+                      {isSpam ? (
+                        <div className="mt-2 px-2.5 py-1.5 rounded-lg bg-[var(--sentiment-negative-bg)] border border-red-500/25 text-xs font-label text-[var(--sentiment-negative)]">
+                          Marked as spam - no reply needed
+                        </div>
+                      ) : ownerReply ? (
                         <div
                           onClick={(e) => e.stopPropagation()}
                           className="mt-2 p-2.5 rounded-lg bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] flex flex-col gap-1"
@@ -930,7 +1047,51 @@ export function ReviewExplorerPage({
                             {ownerReply.reply_text}
                           </p>
                         </div>
-                      )}
+                      ) : review.aiReplyDraft ? (
+                        <div
+                          onClick={(e) => e.stopPropagation()}
+                          className="mt-2 p-2.5 rounded-lg bg-[var(--bg-surface-subtle)] border border-[var(--accent-border)] flex flex-col gap-1.5"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex items-center gap-2">
+                              <Badge tone="violet">AI Draft</Badge>
+                              {review.aiLanguage && (
+                                <span className="font-mono text-[11px] text-[var(--text-secondary)]">
+                                  {review.aiLanguage}
+                                </span>
+                              )}
+                            </div>
+                            <div className="flex items-center gap-2.5">
+                              <button
+                                type="button"
+                                onClick={() => openReplyModal(review)}
+                                className="font-label text-xs text-[var(--accent-primary)] hover:underline"
+                              >
+                                Edit
+                              </button>
+                              <button
+                                type="button"
+                                disabled={rowBusyId === review.dbId}
+                                onClick={() => handleRowRegenerate(review)}
+                                className="font-label text-xs text-[var(--text-primary)] hover:underline disabled:opacity-50"
+                              >
+                                {rowBusyId === review.dbId ? 'Regenerating...' : 'Regenerate'}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={rowBusyId === review.dbId}
+                                onClick={() => handleRowPost(review)}
+                                className="font-label text-xs font-semibold text-[var(--accent-primary)] hover:underline disabled:opacity-50"
+                              >
+                                Post
+                              </button>
+                            </div>
+                          </div>
+                          <p className="font-body text-xs text-[var(--text-primary)]">
+                            {review.aiReplyDraft}
+                          </p>
+                        </div>
+                      ) : null}
                     </td>
                     <td className="px-3.5 py-2.5 whitespace-nowrap align-top">
                       <StatusPill toneInfo={getRatingTone(review.rating)} />
@@ -971,15 +1132,17 @@ export function ReviewExplorerPage({
                       className="px-3.5 py-2.5 whitespace-nowrap align-top"
                       onClick={(e) => e.stopPropagation()}
                     >
-                      <Button
-                        variant="primary"
-                        size="sm"
-                        icon="reply"
-                        onClick={() => openReplyModal(review)}
-                        className="min-h-[40px]"
-                      >
-                        {ownerReply ? 'Edit reply' : 'Reply'}
-                      </Button>
+                      {!isSpam && (
+                        <Button
+                          variant="primary"
+                          size="sm"
+                          icon="reply"
+                          onClick={() => openReplyModal(review)}
+                          className="min-h-[40px]"
+                        >
+                          {ownerReply ? 'Edit reply' : 'Reply'}
+                        </Button>
+                      )}
                     </td>
                   </tr>
                   );

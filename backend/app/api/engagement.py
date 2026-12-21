@@ -8,8 +8,12 @@ from sqlalchemy.orm import Session, joinedload
 
 from app.api.deps import get_current_user
 from app.db.session import get_db
-from app.models import Restaurant, RestaurantOffer, Review, ReviewReply
-from app.services.review_reply_agent import analyze_and_generate_reply
+from app.models import Restaurant, RestaurantOffer, Review, ReviewAiState, ReviewReply
+from app.services.review_reply_agent import (
+    analyze_and_generate_reply,
+    process_reviews_batch,
+    upsert_review_ai_state,
+)
 
 router = APIRouter(tags=["Engagement"])
 
@@ -175,6 +179,11 @@ def create_or_replace_reply(
         existing.owner_name = owner_name
         existing.offer_id = payload.offer_id
         existing.updated_at = now
+        ai_state = db.scalar(select(ReviewAiState).where(ReviewAiState.review_id == review.id))
+        if ai_state:
+            ai_state.draft_reply = payload.reply_text.strip()
+            ai_state.is_posted = True
+            ai_state.updated_at = now
         db.commit()
         db.refresh(existing)
         return ReplyOut.model_validate(existing, from_attributes=True)
@@ -189,6 +198,11 @@ def create_or_replace_reply(
         updated_at=now,
     )
     db.add(reply)
+    ai_state = db.scalar(select(ReviewAiState).where(ReviewAiState.review_id == review.id))
+    if ai_state:
+        ai_state.draft_reply = payload.reply_text.strip()
+        ai_state.is_posted = True
+        ai_state.updated_at = now
     db.commit()
     db.refresh(reply)
     return ReplyOut.model_validate(reply, from_attributes=True)
@@ -220,11 +234,41 @@ class AiReplyIn(BaseModel):
 class AiReplyOut(BaseModel):
     review_id: int
     sentiment: str
+    classification: str = "Neutral"
+    is_spam: bool = False
     rating: float
     topics: List[str]
     language: str
     reply: str
     used_llm: bool
+
+
+class AiBatchIn(BaseModel):
+    restaurant_id: int
+    batch_size: int = Field(default=20, ge=1, le=50)
+
+
+class AiBatchOut(BaseModel):
+    total_reviews: int
+    processed_count: int
+    newly_processed: int
+    remaining: int
+    completed: bool
+
+
+@router.post("/api/reviews/ai-batch", response_model=AiBatchOut)
+def run_ai_reviews_batch(
+    payload: AiBatchIn,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> AiBatchOut:
+    del current_user
+    res = process_reviews_batch(
+        db,
+        payload.restaurant_id,
+        batch_size=payload.batch_size,
+    )
+    return AiBatchOut(**res)
 
 
 @router.post("/api/reviews/{review_id}/ai-reply", response_model=AiReplyOut)
@@ -246,6 +290,7 @@ def generate_ai_review_reply(
         review,
         regenerate=bool(payload.regenerate) if payload else False,
     )
+    upsert_review_ai_state(db, review, result, commit=True)
     return AiReplyOut(**result)
 
 

@@ -91,6 +91,11 @@ class ReviewOut(BaseModel):
     cleanliness: Optional[float] = None
     ambience: Optional[float] = None
     value_for_money: Optional[float] = None
+    ai_classification: Optional[str] = None
+    ai_reply_draft: Optional[str] = None
+    ai_topics: List[str] = []
+    ai_language: Optional[str] = None
+    ai_is_posted: bool = False
 
 
 class ReviewListResponse(BaseModel):

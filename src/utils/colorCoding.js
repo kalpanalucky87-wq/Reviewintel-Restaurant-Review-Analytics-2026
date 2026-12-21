@@ -72,6 +72,7 @@ export function getSentimentTone(sentiment) {
   if (norm === 'negative') return makeTone('red', 'Negative');
   if (norm === 'neutral') return makeTone('orange', 'Neutral');
   if (norm === 'mixed') return makeTone('orange', 'Mixed');
+  if (norm === 'spam') return makeTone('red', 'Spam');
   if (norm === 'positive') return makeTone('green', 'Positive');
   return makeTone('grey', 'No data');
 }

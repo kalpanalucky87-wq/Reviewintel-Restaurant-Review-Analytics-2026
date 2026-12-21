@@ -18,6 +18,7 @@ from app.models.notification import Notification, NotificationPreference
 from app.models.report import BusinessReport, CustomerFeedback, ReportSchedule
 from app.models.restaurant import Restaurant
 from app.models.review import Review
+from app.models.review_ai import ReviewAiState
 from app.models.review_rating import ReviewRating
 from app.models.user import User
 
@@ -45,4 +46,5 @@ __all__ = [
     "BusinessChecklistItem",
     "Notification",
     "NotificationPreference",
+    "ReviewAiState",
 ]
