@@ -262,10 +262,11 @@ def run_ai_reviews_batch(
     current_user: Dict[str, Any] = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> AiBatchOut:
-    del current_user
+    owner_name = str(current_user.get("full_name") or current_user.get("email") or "Owner").strip()
     res = process_reviews_batch(
         db,
         payload.restaurant_id,
+        owner_name=owner_name,
         batch_size=payload.batch_size,
     )
     return AiBatchOut(**res)

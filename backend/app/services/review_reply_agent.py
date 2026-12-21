@@ -11,7 +11,7 @@ from typing import Any, Dict, List, Optional, Set
 from sqlalchemy import select
 from sqlalchemy.orm import Session, joinedload
 
-from app.models import Review, ReviewAiState
+from app.models import CustomerFeedback, Restaurant, Review, ReviewAiState, ReviewReply
 from app.services.llm_client import generate_chat_completion
 from app.services.review_metrics import scoped_review_filters
 
@@ -134,9 +134,13 @@ def _build_fallback_reply(
     topics: List[str],
     language: str,
     restaurant_name: str,
+    reviewer_name: Optional[str] = None,
+    variant: int = 0,
 ) -> str:
-    """Deterministic 2-4 sentence fallback reply when LLM is unavailable."""
+    """Deterministic, varied 2-4 sentence fallback reply when LLM is unavailable."""
     topic_str = ", ".join(topics[:2]) if topics else "your experience"
+    first_name = reviewer_name.strip().split()[0] if reviewer_name and reviewer_name.strip() else ""
+    greeting = f"Hi {first_name}, " if first_name else ""
 
     if language == "Kannada":
         if sentiment == "Positive":
@@ -215,22 +219,56 @@ def _build_fallback_reply(
         )
 
     if sentiment == "Positive":
-        return (
-            f"Thank you so much for dining with us at {restaurant_name} and sharing your kind words! "
-            f"We are truly grateful that you enjoyed our {topic_str.lower()} during your visit. "
-            "Our team looks forward to welcoming you back again soon."
-        )
+        pos_variants = [
+            (
+                f"{greeting}thank you so much for dining with us at {restaurant_name} and sharing your kind words! "
+                f"We are truly grateful that you enjoyed our {topic_str.lower()} during your visit. "
+                "Our team looks forward to welcoming you back again soon."
+            ),
+            (
+                f"{greeting}we really appreciate you taking the time to review {restaurant_name}. "
+                f"It means a lot to our team to hear that our {topic_str.lower()} stood out to you. "
+                "We cannot wait to serve you again on your next visit!"
+            ),
+            (
+                f"{greeting}thanks a ton for the wonderful feedback about {restaurant_name}! "
+                f"Hearing that you loved our {topic_str.lower()} brightens our day. "
+                "Hope to see you back at our tables very soon."
+            ),
+        ]
+        return pos_variants[variant % len(pos_variants)]
     if sentiment == "Negative":
-        return (
-            f"We sincerely apologize for the experience you had at {restaurant_name}. "
-            f"We take full responsibility for the issue with {topic_str.lower()} and are addressing it with our team right away so it does not happen again. "
-            "We would be grateful for another chance to welcome you back and serve you better."
-        )
-    return (
-        f"Thank you for taking the time to share your balanced feedback about {restaurant_name}. "
-        f"We appreciate what you enjoyed and have noted your points regarding {topic_str.lower()} so our team can improve. "
-        "We hope to welcome you again soon for an even better experience."
-    )
+        neg_variants = [
+            (
+                f"{greeting}we sincerely apologize for the experience you had at {restaurant_name}. "
+                f"We take full responsibility for the issue with {topic_str.lower()} and are addressing it with our team right away so it does not happen again. "
+                "We would be grateful for another chance to welcome you back and serve you better."
+            ),
+            (
+                f"{greeting}thank you for bringing this to our attention, and please accept our sincere apologies. "
+                f"Your feedback regarding {topic_str.lower()} at {restaurant_name} is being reviewed with our kitchen and service leads immediately. "
+                "We hope you will give us another opportunity to provide the experience you deserve."
+            ),
+            (
+                f"{greeting}we are truly sorry that your visit to {restaurant_name} fell short of expectations. "
+                f"We own the shortcoming in {topic_str.lower()} and are taking concrete steps with our staff to fix it. "
+                "Please visit us again so we can make this right."
+            ),
+        ]
+        return neg_variants[variant % len(neg_variants)]
+    neu_variants = [
+        (
+            f"{greeting}thank you for taking the time to share your balanced feedback about {restaurant_name}. "
+            f"We appreciate what you enjoyed and have noted your points regarding {topic_str.lower()} so our team can improve. "
+            "We hope to welcome you again soon for an even better experience."
+        ),
+        (
+            f"{greeting}we appreciate your honest review of {restaurant_name}. "
+            f"Thank you for highlighting both what worked well and where our {topic_str.lower()} can be better—we are actively working on it. "
+            "Looking forward to delighting you on your next visit."
+        ),
+    ]
+    return neu_variants[variant % len(neu_variants)]
 
 
 def _parse_agent_json(raw: Optional[str]) -> Optional[Dict[str, Any]]:
@@ -260,6 +298,7 @@ def analyze_and_generate_reply(
     regenerate: bool = False,
     duplicate_texts: Optional[Set[str]] = None,
     use_llm: bool = True,
+    reviewer_name: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Classify a review (Positive/Neutral/Negative/Spam) and generate an owner reply when not Spam."""
     rating = float(review.rating_detail.overall_rating) if review.rating_detail else 3.0
@@ -299,7 +338,8 @@ def analyze_and_generate_reply(
         )
         user_prompt = (
             f"Restaurant: {restaurant_name}\n"
-            f"Rating: {rating:.1f}/5\n"
+            + (f"Reviewer Name: {reviewer_name}\n" if reviewer_name else "")
+            + f"Rating: {rating:.1f}/5\n"
             f"Detected Language: {language}\n"
             f"Initial Topics: {', '.join(topics)}\n"
             f"Review Text: {review.review_text.strip()[:1200]}\n"
@@ -351,6 +391,8 @@ def analyze_and_generate_reply(
                             topics=final_topics,
                             language=final_lang,
                             restaurant_name=restaurant_name,
+                            reviewer_name=reviewer_name,
+                            variant=review.id or 0,
                         )
                 return {
                     "review_id": review.id,
@@ -377,6 +419,8 @@ def analyze_and_generate_reply(
             topics=topics,
             language=language,
             restaurant_name=restaurant_name,
+            reviewer_name=reviewer_name,
+            variant=review.id or 0,
         ),
         "used_llm": False,
     }
@@ -420,9 +464,10 @@ def process_reviews_batch(
     db: Session,
     restaurant_id: int,
     *,
+    owner_name: str = "Owner",
     batch_size: int = 20,
 ) -> Dict[str, Any]:
-    """Process up to `batch_size` unanalyzed reviews for a restaurant and save results in DB."""
+    """Reply to up to `batch_size` pending (non-replied, non-spam) reviews and save to DB."""
     all_reviews: List[Review] = (
         db.scalars(
             select(Review)
@@ -444,20 +489,37 @@ def process_reviews_batch(
         }
 
     review_ids = [r.id for r in all_reviews]
-    existing_ids = set(
+    replied_ids = set(
         db.scalars(
-            select(ReviewAiState.review_id).where(ReviewAiState.review_id.in_(review_ids))
+            select(ReviewReply.review_id).where(ReviewReply.review_id.in_(review_ids))
         ).all()
     )
-    pending = [r for r in all_reviews if r.id not in existing_ids]
+    spam_ids = set(
+        db.scalars(
+            select(ReviewAiState.review_id).where(
+                ReviewAiState.review_id.in_(review_ids),
+                ReviewAiState.classification == "Spam",
+            )
+        ).all()
+    )
+    done_ids = replied_ids | spam_ids
+    pending = [r for r in all_reviews if r.id not in done_ids]
     if not pending:
         return {
             "total_reviews": total_reviews,
-            "processed_count": total_reviews,
+            "processed_count": len(done_ids),
             "newly_processed": 0,
             "remaining": 0,
             "completed": True,
         }
+
+    # Lookup reviewer names if stored in customer_feedback
+    feedback_rows = db.execute(
+        select(CustomerFeedback.review_id, CustomerFeedback.customer_name).where(
+            CustomerFeedback.review_id.in_([r.id for r in pending])
+        )
+    ).all()
+    reviewer_names = {rid: cname for rid, cname in feedback_rows if rid and cname}
 
     # Detect copy-pasted / repeated review texts across the restaurant
     norm_counts = Counter(
@@ -467,6 +529,7 @@ def process_reviews_batch(
     )
     duplicate_texts = {txt for txt, cnt in norm_counts.items() if cnt >= 2}
 
+    now = datetime.now(timezone.utc)
     chunk = pending[: max(1, min(50, int(batch_size)))]
     for rev in chunk:
         res = analyze_and_generate_reply(
@@ -474,12 +537,26 @@ def process_reviews_batch(
             regenerate=False,
             duplicate_texts=duplicate_texts,
             use_llm=True,
+            reviewer_name=reviewer_names.get(rev.id),
         )
-        upsert_review_ai_state(db, rev, res, commit=False)
+        state = upsert_review_ai_state(db, rev, res, commit=False)
+        if not res["is_spam"] and res["reply"].strip():
+            db.add(
+                ReviewReply(
+                    review_id=rev.id,
+                    restaurant_id=rev.restaurant_id,
+                    owner_name=owner_name or "Owner",
+                    reply_text=res["reply"].strip(),
+                    offer_id=None,
+                    replied_at=now,
+                    updated_at=now,
+                )
+            )
+            state.is_posted = True
 
     db.commit()
-    processed_count = len(existing_ids) + len(chunk)
-    remaining = max(0, total_reviews - processed_count)
+    processed_count = len(done_ids) + len(chunk)
+    remaining = max(0, len(pending) - len(chunk))
     return {
         "total_reviews": total_reviews,
         "processed_count": processed_count,

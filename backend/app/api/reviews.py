@@ -20,6 +20,10 @@ from app.services.nlp_sentiment import (
     calculate_overall_rating,
 )
 from app.services.review_metrics import scoped_review_filters
+from app.services.review_reply_agent import (
+    analyze_and_generate_reply,
+    upsert_review_ai_state,
+)
 
 router = APIRouter(prefix="/api/reviews", tags=["Reviews"])
 
@@ -383,7 +387,7 @@ def create_review(
     current_user: Dict[str, Any] = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> ReviewOut:
-    del current_user
+    owner_name = str(current_user.get("full_name") or current_user.get("email") or "Owner").strip()
     restaurant = _get_zomato_restaurant(db, payload.restaurant_id)
 
     food_q = payload.food_quality if payload.food_quality is not None else payload.food_score
@@ -468,7 +472,32 @@ def create_review(
     review.rating_detail = rating_row
     review.restaurant = restaurant
 
-    serialized = _serialize_review(review)
+    # Automatically classify and generate a reply whenever a new review arrives
+    ai_res = analyze_and_generate_reply(
+        review,
+        regenerate=False,
+        use_llm=True,
+        reviewer_name=clean_customer_name,
+    )
+    ai_state = upsert_review_ai_state(db, review, ai_res, commit=False)
+    if not ai_res["is_spam"] and ai_res["reply"].strip():
+        now_ts = datetime.now(timezone.utc)
+        db.add(
+            ReviewReply(
+                review_id=review.id,
+                restaurant_id=review.restaurant_id,
+                owner_name=owner_name,
+                reply_text=ai_res["reply"].strip(),
+                offer_id=None,
+                replied_at=now_ts,
+                updated_at=now_ts,
+            )
+        )
+        ai_state.is_posted = True
+    db.commit()
+    db.refresh(ai_state)
+
+    serialized = _serialize_review(review, ai_state)
     serialized.ambience = payload.ambience
     serialized.value_for_money = payload.value_for_money
     return serialized

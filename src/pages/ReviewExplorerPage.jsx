@@ -263,14 +263,22 @@ export function ReviewExplorerPage({
     setBatchProgress({ processed: 0, total: apiCounts.All || apiTotal || 0 });
     try {
       let done = false;
+      let cumulative = 0;
+      let initialTotal = null;
       while (!done) {
         const res = await generateAiRepliesBatchApi(restaurantId, 20);
+        const newly = res?.newly_processed ?? 0;
+        const rem = res?.remaining ?? 0;
+        if (initialTotal === null) {
+          initialTotal = newly + rem;
+        }
+        cumulative += newly;
         setBatchProgress({
-          processed: res?.processed_count ?? 0,
-          total: res?.total_reviews ?? 0,
+          processed: cumulative,
+          total: initialTotal,
         });
         done = Boolean(res?.completed);
-        if (!done && (res?.newly_processed ?? 0) === 0) break;
+        if (!done && newly === 0) break;
       }
       await loadFromApi();
     } catch {
@@ -550,9 +558,9 @@ export function ReviewExplorerPage({
       {batchRunning && batchProgress && (
         <div className="ri-card p-3.5 flex flex-col gap-2">
           <div className="flex items-center justify-between text-xs font-label text-[var(--text-primary)]">
-            <span>Analyzing &amp; generating replies for all reviews...</span>
+            <span>Replying to pending reviews...</span>
             <span className="font-mono text-[var(--accent-primary)]">
-              {batchProgress.processed} / {batchProgress.total}
+              Replied {batchProgress.processed} of {batchProgress.total}
             </span>
           </div>
           <div className="w-full h-2 rounded-full bg-[var(--chart-track)] overflow-hidden">
@@ -611,8 +619,8 @@ export function ReviewExplorerPage({
             disabled={!restaurantId || apiTotal === 0 || batchRunning}
           >
             {batchRunning
-              ? `Generating (${batchProgress?.processed ?? 0}/${batchProgress?.total ?? 0})...`
-              : 'Generate replies for all reviews'}
+              ? `Replied ${batchProgress?.processed ?? 0} of ${batchProgress?.total ?? 0}...`
+              : 'Reply to all pending reviews'}
           </Button>
           <Button
             variant="secondary"
