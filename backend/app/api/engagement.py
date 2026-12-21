@@ -247,6 +247,8 @@ class AiBatchIn(BaseModel):
     restaurant_id: int
     batch_size: int = Field(default=10, ge=1, le=50)
     review_ids: Optional[List[int]] = None
+    regenerate_all: bool = False
+    cursor_after_id: int = Field(default=0, ge=0)
 
 
 class AiBatchOut(BaseModel):
@@ -256,6 +258,7 @@ class AiBatchOut(BaseModel):
     succeeded_count: int = 0
     failed_count: int = 0
     failed_ids: List[int] = Field(default_factory=list)
+    next_cursor_id: int = 0
     remaining: int
     completed: bool
 
@@ -273,6 +276,8 @@ def run_ai_reviews_batch(
         owner_name=owner_name,
         batch_size=payload.batch_size,
         review_ids_filter=payload.review_ids,
+        regenerate_all=payload.regenerate_all,
+        cursor_after_id=payload.cursor_after_id,
     )
     return AiBatchOut(**res)
 
@@ -292,9 +297,28 @@ def generate_ai_review_reply(
     )
     if not review:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Review not found.")
+
+    is_regen = bool(payload.regenerate) if payload else False
+    existing_reply_row = db.scalar(select(ReviewReply).where(ReviewReply.review_id == review.id))
+    existing_ai = db.scalar(select(ReviewAiState).where(ReviewAiState.review_id == review.id))
+    avoid_reply = (
+        existing_reply_row.reply_text
+        if existing_reply_row and existing_reply_row.reply_text
+        else (existing_ai.draft_reply if existing_ai and existing_ai.draft_reply else None)
+    )
+    recent_replies = db.scalars(
+        select(ReviewReply.reply_text)
+        .where(ReviewReply.restaurant_id == review.restaurant_id)
+        .order_by(ReviewReply.id.desc())
+        .limit(15)
+    ).all()
+
     result = analyze_and_generate_reply(
         review,
-        regenerate=bool(payload.regenerate) if payload else False,
+        regenerate=is_regen,
+        existing_replies=[r for r in recent_replies if r],
+        avoid_reply=avoid_reply if is_regen else None,
+        variation_hint=int(datetime.now(timezone.utc).timestamp()) if is_regen else 0,
     )
     upsert_review_ai_state(db, review, result, commit=True)
     return AiReplyOut(**result)

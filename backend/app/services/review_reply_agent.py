@@ -1,10 +1,9 @@
-"""AI Review Reply Agent for classifying reviews (including Spam) and drafting owner replies."""
+"""AI Review Reply Agent for classifying reviews (including Spam) and writing unique, review-grounded replies."""
 
 from __future__ import annotations
 
 import json
 import re
-from collections import Counter
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Set
 
@@ -62,6 +61,14 @@ _PROMO_RE = re.compile(
 )
 _REPEATED_CHAR_RE = re.compile(r"(.)\1{5,}")
 
+_STYLE_ANGLES = (
+    "Start with a warm, direct note about a specific dish or detail they mentioned; end with an upbeat invitation.",
+    "Open by appreciating their visit and highlighting the exact moment or item from their review; close with a friendly sign-off.",
+    "Begin with a personal, conversational greeting using their first name if available; focus on the kitchen or service detail they noted.",
+    "Lead with gratitude for their candid note, reference their exact feedback point, and close warmly without clichés.",
+    "Start by acknowledging the specific experience they described, keep the middle concrete, and end with a fresh, welcoming line.",
+)
+
 
 def detect_review_language(text: str) -> str:
     """Detect review language among English, Kannada, Hindi, Tamil, and Telugu."""
@@ -74,10 +81,6 @@ def detect_review_language(text: str) -> str:
     return "English"
 
 
-def normalize_for_duplicate_check(text: str) -> str:
-    return re.sub(r"\s+", " ", re.sub(r"[^a-z0-9\u0900-\u0CFF]+", " ", (text or "").lower())).strip()
-
-
 def is_heuristic_spam(review: Review) -> bool:
     """Detect obvious spam: links, phone numbers, ads/promos, or gibberish."""
     text = (review.review_text or "").strip()
@@ -87,7 +90,6 @@ def is_heuristic_spam(review: Review) -> bool:
         return True
     if _REPEATED_CHAR_RE.search(text):
         return True
-    # Mostly punctuation/symbols or random keyboard smash
     alpha_chars = sum(1 for ch in text if ch.isalpha())
     if len(text) >= 8 and alpha_chars / max(1, len(text)) < 0.35:
         return True
@@ -97,7 +99,7 @@ def is_heuristic_spam(review: Review) -> bool:
 
 
 def extract_review_topics(review: Review) -> List[str]:
-    """Extract main topics from the 6 canonical categories using stored aspects and text."""
+    """Extract canonical topics for metadata display only."""
     found: List[str] = []
     for asp in review.aspects or []:
         mapped = _ASPECT_TO_TOPIC.get(str(asp).strip().lower())
@@ -124,144 +126,206 @@ def resolve_sentiment(rating: float, stored_sentiment: Optional[str]) -> str:
     return s if s in ("Positive", "Neutral", "Negative") else "Neutral"
 
 
+def _token_set(text: str) -> Set[str]:
+    return set(re.findall(r"[a-z0-9\u0900-\u0CFF]{2,}", (text or "").lower()))
+
+
+def is_too_similar(candidate: str, existing_replies: List[str], threshold: float = 0.62) -> bool:
+    """Return True if candidate reply shares too much wording with any existing reply."""
+    cand_norm = re.sub(r"\s+", " ", (candidate or "").strip().lower())
+    if not cand_norm:
+        return False
+    cand_tokens = _token_set(cand_norm)
+    if not cand_tokens:
+        return False
+    for prev in existing_replies:
+        prev_norm = re.sub(r"\s+", " ", (prev or "").strip().lower())
+        if not prev_norm:
+            continue
+        if cand_norm == prev_norm:
+            return True
+        prev_tokens = _token_set(prev_norm)
+        if not prev_tokens:
+            continue
+        overlap = len(cand_tokens & prev_tokens) / max(1, len(cand_tokens | prev_tokens))
+        if overlap >= threshold:
+            return True
+    return False
+
+
+def _extract_specific_detail(review_text: str) -> str:
+    """Extract a concrete dish, timing, packaging, or dining detail from review text for fallback use."""
+    text = (review_text or "").strip()
+    patterns = (
+        r"\b\d+\s*[- ]?(?:min|minute|minutes)\s+delivery\b",
+        r"\bzero\s+wait\s+time\b",
+        r"\bspill[- ]?proof\s+packaging\b",
+        r"\bclean\s+dining\s+area\b",
+        r"\bmasala\s+dosa\b",
+        r"\bfilter\s+coffee\b",
+        r"\bidli\s+vada\b",
+        r"\brava\s+idli\b",
+        r"\bkesari\s+bath\b",
+        r"\bchole\s+bhature\b",
+        r"\bbutter\s+chicken\b",
+        r"\bpaneer\s+\w+\b",
+        r"\bchicken\s+biryani\b",
+        r"\bveg\s+biryani\b",
+        r"\bthali\b",
+        r"\bcoffee\b",
+        r"\bdosa\b",
+        r"\bidli\b",
+        r"\bvada\b",
+        r"\bbiryani\b",
+        r"\bpackaging\b",
+        r"\bdelivery\b",
+        r"\bservice\b",
+        r"\bambience\b",
+    )
+    for pat in patterns:
+        m = re.search(pat, text, re.IGNORECASE)
+        if m:
+            return m.group(0).strip()
+    # Fallback: take a short meaningful phrase from the review
+    words = [w for w in re.findall(r"[A-Za-z0-9'-]+", text) if len(w) > 2]
+    if len(words) >= 3:
+        return " ".join(words[:4])
+    return "your visit"
+
+
 def _build_fallback_reply(
     *,
+    review_text: str,
     sentiment: str,
-    topics: List[str],
     language: str,
     restaurant_name: str,
     reviewer_name: Optional[str] = None,
     variant: int = 0,
 ) -> str:
-    """Deterministic, varied 2-4 sentence fallback reply when LLM is unavailable."""
-    topic_str = ", ".join(topics[:2]) if topics else "your experience"
+    """Varied 2-3 sentence fallback reply grounded in a specific detail from the review text."""
+    detail = _extract_specific_detail(review_text)
     first_name = reviewer_name.strip().split()[0] if reviewer_name and reviewer_name.strip() else ""
-    greeting = f"Hi {first_name}, " if first_name else ""
+    name_prefix = f"{first_name}, " if first_name else ""
+    hi_prefix = f"Hi {first_name}, " if first_name else ""
 
     if language == "Kannada":
         if sentiment == "Positive":
             return (
-                f"{restaurant_name} ಗೆ ಭೇಟಿ ನೀಡಿ ಉತ್ತಮ ಪ್ರತಿಕ್ರಿಯೆ ನೀಡಿದ್ದಕ್ಕಾಗಿ ಧನ್ಯವಾದಗಳು. "
-                f"{topic_str} ನಿಮಗೆ ಇಷ್ಟವಾಗಿರುವುದು ನಮಗೆ ತುಂಬಾ ಸಂತೋಷ ತಂದಿದೆ. "
-                "ನಮ್ಮ ತಂಡವು ಇದೇ ಗುಣಮಟ್ಟವನ್ನು ಕಾಪಾಡಿಕೊಳ್ಳಲು ಶ್ರಮಿಸುತ್ತದೆ, ಮುಂದಿನ ಭೇಟಿಗಾಗಿ ಸ್ವಾಗತ!"
+                f"{hi_prefix}{restaurant_name} ನಲ್ಲಿ {detail} ನಿಮಗೆ ಇಷ್ಟವಾಗಿದೆ ಎಂದು ತಿಳಿದು ನಮಗೆ ಸಂತೋಷವಾಯಿತು. "
+                "ನಿಮ್ಮ ಪ್ರೋತ್ಸಾಹಕ್ಕೆ ನಮ್ಮ ತಂಡವು ಹೃತ್ಪೂರ್ವಕವಾಗಿ ಕೃತಜ್ಞವಾಗಿದೆ, ಮುಂದಿನ ಬಾರಿ ಮತ್ತೆ ಭೇಟಿ ನೀಡಿ."
             )
         if sentiment == "Negative":
             return (
-                f"{restaurant_name} ನಲ್ಲಿ ನಿಮಗಾದ ಅನಾನುಕೂಲಕ್ಕಾಗಿ ನಾವು ಮನಃಪೂರ್ವಕವಾಗಿ ಕ್ಷಮೆಯಾಚಿಸುತ್ತೇವೆ. "
-                f"{topic_str} ಕುರಿತ ನಿಮ್ಮ ಸಮಸ್ಯೆಯನ್ನು ನಾವು ಗಂಭೀರವಾಗಿ ಪರಿಗಣಿಸಿದ್ದೇವೆ ಮತ್ತು ತಕ್ಷಣ ಸರಿಪಡಿಸಲು ಕ್ರಮ ಕೈಗೊಳ್ಳುತ್ತಿದ್ದೇವೆ. "
-                "ದಯವಿಟ್ಟು ಮತ್ತೊಮ್ಮೆ ಭೇಟಿ ನೀಡಿ, ನಿಮಗೆ ಉತ್ತಮ ಸೇವೆ ನೀಡಲು ಅವಕಾಶ ನೀಡಿ."
+                f"{hi_prefix}{restaurant_name} ನಲ್ಲಿ {detail} ಕುರಿತು ನಿಮಗಾದ ಅನುಭವಕ್ಕೆ ಕ್ಷಮೆಯಾಚಿಸುತ್ತೇವೆ. "
+                "ನಮ್ಮ ತಂಡದೊಂದಿಗೆ ಇದನ್ನು ತಕ್ಷಣ ಸರಿಪಡಿಸುತ್ತಿದ್ದೇವೆ, ದಯವಿಟ್ಟು ಇನ್ನೊಮ್ಮೆ ಅವಕಾಶ ನೀಡಿ."
             )
         return (
-            f"{restaurant_name} ಕುರಿತು ನಿಮ್ಮ ಪ್ರಾಮಾಣಿಕ ಪ್ರತಿಕ್ರಿಯೆಗೆ ಧನ್ಯವಾದಗಳು. "
-            f"{topic_str} ಕುರಿತ ನಿಮ್ಮ ಸಲಹೆಗಳನ್ನು ನಾವು ಗಮನಿಸಿದ್ದೇವೆ ಮತ್ತು ಸುಧಾರಣೆಗೆ ಕೆಲಸ ಮಾಡುತ್ತಿದ್ದೇವೆ. "
-            "ಮುಂದಿನ ಬಾರಿ ನಿಮಗೆ ಇನ್ನಷ್ಟು ಉತ್ತಮ ಅನುಭವ ನೀಡಲು ಎದುರು ನೋಡುತ್ತಿದ್ದೇವೆ."
+            f"{hi_prefix}{restaurant_name} ಕುರಿತು {detail} ಬಗ್ಗೆ ನಿಮ್ಮ ಪ್ರಾಮಾಣಿಕ ಅಭಿಪ್ರಾಯಕ್ಕೆ ಧನ್ಯವಾದಗಳು. "
+            "ಸುಧಾರಿಸಬೇಕಾದ ಅಂಶಗಳ ಮೇಲೆ ನಾವು ಕೆಲಸ ಮಾಡುತ್ತಿದ್ದೇವೆ ಮತ್ತು ಮುಂದಿನ ಭೇಟಿಯಲ್ಲಿ ಇನ್ನಷ್ಟು ಉತ್ತಮ ಸೇವೆ ನೀಡುತ್ತೇವೆ."
         )
 
     if language == "Hindi":
         if sentiment == "Positive":
             return (
-                f"{restaurant_name} आने और अपना अनुभव साझा करने के लिए आपका बहुत-बहुत धन्यवाद। "
-                f"यह जानकर हमें बेहद खुशी हुई कि आपको हमारा {topic_str} पसंद आया। "
-                "हम आपके आभारी हैं और जल्द ही आपका फिर से स्वागत करने की उम्मीद करते हैं।"
+                f"{hi_prefix}{restaurant_name} में आपको {detail} पसंद आया, यह पढ़कर बहुत अच्छा लगा। "
+                "आपके इस समर्थन के लिए हमारी पूरी टीम आभारी है, जल्द ही फिर पधारें।"
             )
         if sentiment == "Negative":
             return (
-                f"{restaurant_name} में आपके अनुभव के लिए हम दिल से माफी चाहते हैं। "
-                f"{topic_str} से जुड़ी समस्या की हम पूरी जिम्मेदारी लेते हैं और इसे तुरंत सुधारने के लिए काम कर रहे हैं। "
-                "कृपया हमें एक और मौका दें ताकि हम आपको बेहतर सेवा दे सकें।"
+                f"{hi_prefix}{restaurant_name} में {detail} से जुड़ी परेशानी के लिए हम दिल से माफी चाहते हैं। "
+                "हम अपनी टीम के साथ इसे तुरंत सुधार रहे हैं, कृपया हमें फिर से सेवा का अवसर दें।"
             )
         return (
-            f"{restaurant_name} पर अपनी राय देने के लिए आपका धन्यवाद। "
-            f"हमने {topic_str} को लेकर आपके सकारात्मक और सुधार योग्य दोनों बिंदुओं पर ध्यान दिया है और सेवा को बेहतर बनाने का प्रयास कर रहे हैं। "
-            "अगली बार आपको और भी अच्छा अनुभव देने के लिए हम तत्पर हैं।"
+            f"{hi_prefix}{restaurant_name} पर {detail} को लेकर आपकी राय के लिए शुक्रिया। "
+            "हम अच्छे अनुभव को बनाए रखते हुए कमियों को दूर कर रहे हैं, अगली बार और बेहतर सेवा देंगे।"
         )
 
     if language == "Tamil":
         if sentiment == "Positive":
             return (
-                f"{restaurant_name}-க்கு வருகை தந்து உங்கள் கருத்தைப் பகிர்ந்ததற்கு மிக்க நன்றி. "
-                f"{topic_str} உங்களுக்குப் பிடித்திருந்தது என்பதில் எங்களுக்குப் பெரும் மகிழ்ச்சி. "
-                "உங்கள் ஆதரவிற்கு நன்றி, மீண்டும் உங்களை வரவேற்க ஆவலுடன் காத்திருக்கிறோம்."
+                f"{hi_prefix}{restaurant_name}-இல் {detail} உங்களுக்குப் பிடித்திருந்தது என்பதை அறிந்து மகிழ்ச்சி. "
+                "உங்கள் அன்பிற்கு நன்றி, மீண்டும் விரைவில் வருகை தாருங்கள்."
             )
         if sentiment == "Negative":
             return (
-                f"{restaurant_name}-இல் ஏற்பட்ட சிரமத்திற்கு எங்கள் மனமார்ந்த வருத்தத்தைத் தெரிவித்துக் கொள்கிறோம். "
-                f"{topic_str} தொடர்பான உங்கள் குறையை நாங்கள் முழுமையாக ஏற்றுக்கொண்டு, அதை உடனடியாக சரிசெய்ய நடவடிக்கை எடுத்து வருகிறோம். "
-                "தயவுசெய்து மீண்டும் ஒருமுறை வருகை தந்து எங்களுக்கு ஒரு வாய்ப்பு அளிக்கவும்."
+                f"{hi_prefix}{restaurant_name}-இல் {detail} தொடர்பாக ஏற்பட்ட சிரமத்திற்கு வருந்துகிறோம். "
+                "இதை உடனடியாக சரிசெய்ய நடவடிக்கை எடுத்து வருகிறோம், மீண்டும் ஒரு வாய்ப்பு தாருங்கள்."
             )
         return (
-            f"{restaurant_name} குறித்த உங்கள் நேர்மையான கருத்திற்கு நன்றி. "
-            f"{topic_str} பற்றிய உங்கள் பாராட்டுகளையும் மேம்படுத்த வேண்டிய கருத்துகளையும் நாங்கள் கவனத்தில் கொண்டுள்ளோம். "
-            "அடுத்த முறை இன்னும் சிறந்த அனுபவத்தை வழங்கத் தொடர்ந்து முயற்சிப்போம்."
+            f"{hi_prefix}{restaurant_name} பற்றி {detail} குறித்த உங்கள் கருத்திற்கு நன்றி. "
+            "நல்ல விஷயங்களைத் தொடர்ந்து மேம்படுத்த வேண்டியவற்றை சரிசெய்து வருகிறோம்."
         )
 
     if language == "Telugu":
         if sentiment == "Positive":
             return (
-                f"{restaurant_name}ను సందర్శించి మీ అభిప్రాయాన్ని పంచుకున్నందుకు హృదయపూర్వక ధన్యవాదాలు. "
-                f"{topic_str} మీకు నచ్చినందుకు మాకు చాలా సంతోషంగా ఉంది. "
-                "మీ ఆదరణకు కృతజ్ఞతలు, త్వరలోనే మిమ్మల్ని మళ్లీ ఆహ్వానించడానికి ఎదురుచూస్తున్నాము."
+                f"{hi_prefix}{restaurant_name}లో {detail} మీకు నచ్చినందుకు చాలా ఆనందంగా ఉంది. "
+                "మీ ఆదరణకు ధన్యవాదాలు, త్వరలో మళ్లీ విచ్చేయండి."
             )
         if sentiment == "Negative":
             return (
-                f"{restaurant_name}లో మీకు కలిగిన అసౌకర్యానికి మేము మనస్పూర్తిగా క్షమాపణలు కోరుతున్నాము. "
-                f"{topic_str} గురించి మీరు చెప్పిన సమస్యకు మేము పూర్తి బాధ్యత వహిస్తూ, వెంటనే మెరుగుపరచడానికి చర్యలు తీసుకుంటున్నాము. "
-                "దయచేసి మరొకసారి మాకు అవకాశం ఇచ్చి మళ్లీ సందర్శించండి."
+                f"{hi_prefix}{restaurant_name}లో {detail} వల్ల కలిగిన అసౌకర్యానికి క్షమించండి. "
+                "మా బృందంతో కలిసి దీనిని వెంటనే సరిదిద్దుతున్నాము, దయచేసి మరొకసారి అవకాశం ఇవ్వండి."
             )
         return (
-            f"{restaurant_name}పై మీ విలువైన అభిప్రాయానికి ధన్యవాదాలు. "
-            f"{topic_str} విషయంలో మీరు చెప్పిన మంచి అంశాలను మరియు మెరుగుపరచాల్సిన అంశాలను మేము గమనించాము. "
-            "తదుపరి సారి మీకు మరింత మెరుగైన అనుభవాన్ని అందించడానికి కృషి చేస్తాము."
+            f"{hi_prefix}{restaurant_name}పై {detail} గురించి మీ అభిప్రాయానికి ధన్యవాదాలు. "
+            "మెరుగుపరచాల్సిన అంశాలపై మేము పని చేస్తున్నాము, త్వరలో మళ్లీ కలుద్దాం."
         )
 
     if sentiment == "Positive":
         pos_variants = [
             (
-                f"{greeting}thank you so much for dining with us at {restaurant_name} and sharing your kind words! "
-                f"We are truly grateful that you enjoyed our {topic_str.lower()} during your visit. "
-                "Our team looks forward to welcoming you back again soon."
+                f"{hi_prefix}we're thrilled you enjoyed the {detail} at {restaurant_name}! "
+                "Our team puts a lot of care into every order, and your note truly made our day. "
+                "We'd love to welcome you back whenever you're craving more."
             ),
             (
-                f"{greeting}we really appreciate you taking the time to review {restaurant_name}. "
-                f"It means a lot to our team to hear that our {topic_str.lower()} stood out to you. "
-                "We cannot wait to serve you again on your next visit!"
+                f"{name_prefix}it's wonderful to hear that {detail} hit the spot during your visit to {restaurant_name}. "
+                "Your kind words mean a lot to everyone in our kitchen and dining room. "
+                "Drop by again anytime for another memorable meal."
             ),
             (
-                f"{greeting}thanks a ton for the wonderful feedback about {restaurant_name}! "
-                f"Hearing that you loved our {topic_str.lower()} brightens our day. "
-                "Hope to see you back at our tables very soon."
+                f"{hi_prefix}reading how much you liked the {detail} at {restaurant_name} is the best encouragement our staff could ask for! "
+                "We're grateful for your support and look forward to serving you again."
+            ),
+            (
+                f"{name_prefix}glad the {detail} stood out for you at {restaurant_name}! "
+                "Feedback like yours keeps our team energized every single day. "
+                "See you again soon for another great plate."
             ),
         ]
         return pos_variants[variant % len(pos_variants)]
+
     if sentiment == "Negative":
         neg_variants = [
             (
-                f"{greeting}we sincerely apologize for the experience you had at {restaurant_name}. "
-                f"We take full responsibility for the issue with {topic_str.lower()} and are addressing it with our team right away so it does not happen again. "
-                "We would be grateful for another chance to welcome you back and serve you better."
+                f"{hi_prefix}we're truly sorry that {detail} fell short at {restaurant_name}. "
+                "We're reviewing this directly with our kitchen and service leads so we get it right every time. "
+                "Please give us another chance to make your next experience much better."
             ),
             (
-                f"{greeting}thank you for bringing this to our attention, and please accept our sincere apologies. "
-                f"Your feedback regarding {topic_str.lower()} at {restaurant_name} is being reviewed with our kitchen and service leads immediately. "
-                "We hope you will give us another opportunity to provide the experience you deserve."
+                f"{name_prefix}please accept our sincere apologies regarding {detail} at {restaurant_name}. "
+                "That isn't the standard we hold ourselves to, and we're taking immediate steps to fix it. "
+                "We'd appreciate the opportunity to welcome you back and earn your trust."
             ),
             (
-                f"{greeting}we are truly sorry that your visit to {restaurant_name} fell short of expectations. "
-                f"We own the shortcoming in {topic_str.lower()} and are taking concrete steps with our staff to fix it. "
-                "Please visit us again so we can make this right."
+                f"{hi_prefix}thank you for calling out the issue with {detail} at {restaurant_name}—we're genuinely sorry for the letdown. "
+                "Our team is tightening checks right away so this doesn't repeat. "
+                "We hope you'll visit us again so we can serve you properly."
             ),
         ]
         return neg_variants[variant % len(neg_variants)]
+
     neu_variants = [
         (
-            f"{greeting}thank you for taking the time to share your balanced feedback about {restaurant_name}. "
-            f"We appreciate what you enjoyed and have noted your points regarding {topic_str.lower()} so our team can improve. "
-            "We hope to welcome you again soon for an even better experience."
+            f"{hi_prefix}we appreciate your honest note on {detail} at {restaurant_name}. "
+            "While we're glad parts of your visit went well, we're actively working on the areas that fell short. "
+            "Next time you stop by, we aim to deliver a 5-star experience."
         ),
         (
-            f"{greeting}we appreciate your honest review of {restaurant_name}. "
-            f"Thank you for highlighting both what worked well and where our {topic_str.lower()} can be better—we are actively working on it. "
-            "Looking forward to delighting you on your next visit."
+            f"{name_prefix}thanks for sharing balanced feedback around {detail} at {restaurant_name}. "
+            "Your observations help us fine-tune what needs work while keeping what you liked strong. "
+            "We look forward to impressing you more on your next visit."
         ),
     ]
     return neu_variants[variant % len(neu_variants)]
@@ -295,12 +359,15 @@ def analyze_and_generate_reply(
     use_llm: bool = True,
     reviewer_name: Optional[str] = None,
     variation_hint: int = 0,
+    existing_replies: Optional[List[str]] = None,
+    avoid_reply: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Classify a review (Positive/Neutral/Negative/Spam) and generate an owner reply when not Spam."""
+    """Classify a review and generate a unique 2-3 sentence reply grounded in the review's own text."""
     rating = float(review.rating_detail.overall_rating) if review.rating_detail else 3.0
     topics = extract_review_topics(review)
     language = detect_review_language(review.review_text)
     restaurant_name = review.restaurant.short_name if review.restaurant else "our restaurant"
+    first_name = reviewer_name.strip().split()[0] if reviewer_name and reviewer_name.strip() else ""
 
     if is_heuristic_spam(review):
         return {
@@ -316,48 +383,62 @@ def analyze_and_generate_reply(
         }
 
     sentiment = resolve_sentiment(rating, review.sentiment)
+    avoid_list: List[str] = list(existing_replies or [])
+    if avoid_reply and avoid_reply.strip():
+        avoid_list.append(avoid_reply.strip())
 
     if use_llm:
-        system_prompt = (
-            "You are an AI review-reply agent writing public replies on behalf of a restaurant owner.\n"
-            "First classify the review into ONE of: Positive, Neutral, Negative, or Spam.\n"
-            "Spam means: ads or promotions, links or phone numbers, random or meaningless text, or off-topic content not about the restaurant.\n"
-            "Note: Real customers sometimes write short or similar phrases; do NOT mark normal restaurant reviews as Spam just because phrasing is common.\n"
-            "If Spam: set sentiment=\"Spam\", reply=\"\", and topics=[].\n"
-            "If NOT Spam, extract main topics from ONLY: Food Quality, Taste, Staff Behaviour, Service Speed, Price, Cleanliness, and follow these reply rules:\n"
-            "1. POSITIVE (rating 4-5): warm thank-you reply mentioning what the customer praised, expressing gratitude, and inviting them back.\n"
-            "2. NEUTRAL (rating 3): thank them, acknowledge both the good and the bad points, and promise to improve.\n"
-            "3. NEGATIVE (rating 1-2): sincere apology mentioning their specific problem, taking responsibility without excuses, saying how we will improve, and inviting them back. Never be defensive or argue.\n"
-            "4. Length: 2-4 sentences, polite, professional, and personal. Use the reviewer's name if available in the review. Do NOT copy the review text word-for-word, and do NOT promise refunds or discounts.\n"
-            "5. Language: reply in the exact same language as the review (English, Kannada, Hindi, Tamil, or Telugu).\n\n"
-            "Return ONLY valid JSON with keys:\n"
-            '{"sentiment":"Positive|Neutral|Negative|Spam","topics":["..."],"language":"English|Kannada|Hindi|Tamil|Telugu","reply":"..."}'
-        )
-        user_prompt = (
-            f"Restaurant: {restaurant_name}\n"
-            + (f"Reviewer Name: {reviewer_name}\n" if reviewer_name else "")
-            + f"Rating: {rating:.1f}/5\n"
-            f"Detected Language: {language}\n"
-            f"Initial Topics: {', '.join(topics)}\n"
-            f"Review Text: {review.review_text.strip()[:1200]}\n"
-            + (
-                f"Write a unique reply using fresh phrasing (variation #{variation_hint or review.id or 1}) so it does not sound identical to other replies."
-                if (regenerate or variation_hint > 0)
-                else ""
+        max_attempts = 2 if avoid_list or regenerate else 1
+        for attempt in range(max_attempts):
+            style_idx = ( (review.id or 0) + variation_hint + attempt ) % len(_STYLE_ANGLES)
+            style_guide = _STYLE_ANGLES[style_idx]
+            recent_avoid = avoid_list[-3:] if avoid_list else []
+
+            system_prompt = (
+                "You are writing a unique, personal public reply on behalf of a restaurant owner.\n"
+                "First classify the review into ONE of: Positive, Neutral, Negative, or Spam.\n"
+                "Spam means: ads or promotions, links or phone numbers, random or meaningless text, or off-topic content not about the restaurant.\n"
+                "Do NOT mark normal short restaurant reviews as Spam.\n"
+                "If Spam: set sentiment=\"Spam\", reply=\"\", and topics=[].\n\n"
+                "If NOT Spam, write a 2-3 sentence reply grounded directly in the customer's review text:\n"
+                "- Mention at least ONE concrete detail from the review (such as Masala Dosa, Filter Coffee, 25-minute delivery, spill-proof packaging, Idli Vada, zero wait time, clean dining area, or whatever they actually wrote).\n"
+                "- Do NOT use generic category words like 'Food Quality', 'Taste', or 'Staff Behaviour' as filler.\n"
+                "- Vary your opening, structure, and closing every time. NEVER start with 'Thanks a ton' or 'Thank you so much' and NEVER end with 'Hope to see you back'.\n"
+                "- Tone: Positive (4-5) = warm and grateful; Neutral (3) = thankful, acknowledging both good and bad points and promising to improve; Negative (1-2) = sincere apology for the specific issue, how we will fix it, and an invitation to return (never defensive).\n"
+                "- Use the reviewer's first name if provided. Never promise refunds, discounts, or freebies.\n"
+                "- Reply in the exact same language as the review (English, Kannada, Hindi, Tamil, or Telugu).\n"
+                "- Also tag 1-3 relevant topics from ONLY: Food Quality, Taste, Staff Behaviour, Service Speed, Price, Cleanliness.\n\n"
+                "Return ONLY valid JSON:\n"
+                '{"sentiment":"Positive|Neutral|Negative|Spam","topics":["..."],"language":"English|Kannada|Hindi|Tamil|Telugu","reply":"..."}'
             )
-        )
+            user_prompt = (
+                f"Restaurant: {restaurant_name}\n"
+                + (f"Reviewer First Name: {first_name}\n" if first_name else "")
+                + f"Rating: {rating:.1f}/5 ({sentiment})\n"
+                + f"Language: {language}\n"
+                + f"Style Direction: {style_guide}\n"
+                + f"Full Review Text: {review.review_text.strip()[:1400]}\n"
+                + (
+                    "Avoid repeating wording from these existing replies:\n- "
+                    + "\n- ".join(r[:180] for r in recent_avoid)
+                    + "\n"
+                    if recent_avoid
+                    else ""
+                )
+            )
 
-        raw_llm = generate_chat_completion(
-            [
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_prompt},
-            ],
-            temperature=0.72 if (regenerate or variation_hint > 0) else 0.5,
-            max_tokens=420,
-        )
-        parsed = _parse_agent_json(raw_llm)
+            raw_llm = generate_chat_completion(
+                [
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_prompt},
+                ],
+                temperature=0.95 if (regenerate or attempt > 0) else 0.9,
+                max_tokens=420,
+            )
+            parsed = _parse_agent_json(raw_llm)
+            if not parsed:
+                continue
 
-        if parsed:
             llm_sent = str(parsed.get("sentiment") or "").strip().capitalize()
             if llm_sent == "Spam":
                 return {
@@ -371,41 +452,48 @@ def analyze_and_generate_reply(
                     "reply": "",
                     "used_llm": True,
                 }
-            if isinstance(parsed.get("reply"), str) and parsed["reply"].strip():
-                final_sentiment = llm_sent if llm_sent in ("Positive", "Neutral", "Negative") else sentiment
-                raw_topics = parsed.get("topics")
-                if isinstance(raw_topics, list):
-                    cleaned_topics = [t for t in raw_topics if t in ALLOWED_TOPICS]
-                    final_topics = cleaned_topics[:4] if cleaned_topics else topics
-                else:
-                    final_topics = topics
-                llm_lang = str(parsed.get("language") or "").strip().capitalize()
-                final_lang = language if language != "English" else (
-                    llm_lang if llm_lang in ("English", "Kannada", "Hindi", "Tamil", "Telugu") else language
-                )
-                reply_text = parsed["reply"].strip()
-                if final_lang != "English":
-                    script_pat = dict(_SCRIPT_RANGES).get(final_lang)
-                    if script_pat and not script_pat.search(reply_text):
-                        reply_text = _build_fallback_reply(
-                            sentiment=final_sentiment,
-                            topics=final_topics,
-                            language=final_lang,
-                            restaurant_name=restaurant_name,
-                            reviewer_name=reviewer_name,
-                            variant=review.id or 0,
-                        )
-                return {
-                    "review_id": review.id,
-                    "sentiment": final_sentiment,
-                    "classification": final_sentiment,
-                    "is_spam": False,
-                    "rating": round(rating, 1),
-                    "topics": final_topics,
-                    "language": final_lang,
-                    "reply": reply_text,
-                    "used_llm": True,
-                }
+
+            reply_text = str(parsed.get("reply") or "").strip()
+            if not reply_text:
+                continue
+
+            if avoid_list and is_too_similar(reply_text, avoid_list) and attempt < max_attempts - 1:
+                avoid_list.append(reply_text)
+                continue
+
+            final_sentiment = llm_sent if llm_sent in ("Positive", "Neutral", "Negative") else sentiment
+            raw_topics = parsed.get("topics")
+            if isinstance(raw_topics, list):
+                cleaned_topics = [t for t in raw_topics if t in ALLOWED_TOPICS]
+                final_topics = cleaned_topics[:4] if cleaned_topics else topics
+            else:
+                final_topics = topics
+            llm_lang = str(parsed.get("language") or "").strip().capitalize()
+            final_lang = language if language != "English" else (
+                llm_lang if llm_lang in ("English", "Kannada", "Hindi", "Tamil", "Telugu") else language
+            )
+            if final_lang != "English":
+                script_pat = dict(_SCRIPT_RANGES).get(final_lang)
+                if script_pat and not script_pat.search(reply_text):
+                    reply_text = _build_fallback_reply(
+                        review_text=review.review_text,
+                        sentiment=final_sentiment,
+                        language=final_lang,
+                        restaurant_name=restaurant_name,
+                        reviewer_name=reviewer_name,
+                        variant=(review.id or 0) + variation_hint + attempt,
+                    )
+            return {
+                "review_id": review.id,
+                "sentiment": final_sentiment,
+                "classification": final_sentiment,
+                "is_spam": False,
+                "rating": round(rating, 1),
+                "topics": final_topics,
+                "language": final_lang,
+                "reply": reply_text,
+                "used_llm": True,
+            }
 
     return {
         "review_id": review.id,
@@ -416,12 +504,12 @@ def analyze_and_generate_reply(
         "topics": topics,
         "language": language,
         "reply": _build_fallback_reply(
+            review_text=review.review_text,
             sentiment=sentiment,
-            topics=topics,
             language=language,
             restaurant_name=restaurant_name,
             reviewer_name=reviewer_name,
-            variant=review.id or 0,
+            variant=(review.id or 0) + variation_hint,
         ),
         "used_llm": False,
     }
@@ -468,8 +556,10 @@ def process_reviews_batch(
     owner_name: str = "Owner",
     batch_size: int = 10,
     review_ids_filter: Optional[List[int]] = None,
+    regenerate_all: bool = False,
+    cursor_after_id: int = 0,
 ) -> Dict[str, Any]:
-    """Reply to up to `batch_size` pending (non-replied, non-spam) reviews across all pages."""
+    """Process up to `batch_size` reviews (pending only, or all non-spam when regenerate_all=True)."""
     all_reviews: List[Review] = (
         db.scalars(
             select(Review)
@@ -489,16 +579,17 @@ def process_reviews_batch(
             "succeeded_count": 0,
             "failed_count": 0,
             "failed_ids": [],
+            "next_cursor_id": 0,
             "remaining": 0,
             "completed": True,
         }
 
     review_ids = [r.id for r in all_reviews]
-    replied_ids = set(
-        db.scalars(
-            select(ReviewReply.review_id).where(ReviewReply.review_id.in_(review_ids))
-        ).all()
-    )
+    existing_reply_rows = db.scalars(
+        select(ReviewReply).where(ReviewReply.review_id.in_(review_ids))
+    ).all()
+    replies_by_id = {rr.review_id: rr for rr in existing_reply_rows}
+
     spam_rows = db.scalars(
         select(ReviewAiState).where(
             ReviewAiState.review_id.in_(review_ids),
@@ -511,22 +602,28 @@ def process_reviews_batch(
         for st in spam_rows
         if st.review_id in by_id and is_heuristic_spam(by_id[st.review_id])
     }
-    done_ids = replied_ids | spam_ids
 
     if review_ids_filter:
         target_set = set(review_ids_filter)
-        pending = [r for r in all_reviews if r.id in target_set and r.id not in done_ids]
+        pending = [r for r in all_reviews if r.id in target_set and r.id not in spam_ids]
+    elif regenerate_all:
+        pending = [
+            r for r in all_reviews
+            if r.id > cursor_after_id and r.id not in spam_ids
+        ]
     else:
+        done_ids = set(replies_by_id.keys()) | spam_ids
         pending = [r for r in all_reviews if r.id not in done_ids]
 
     if not pending:
         return {
             "total_reviews": total_reviews,
-            "processed_count": len(done_ids),
+            "processed_count": total_reviews,
             "newly_processed": 0,
             "succeeded_count": 0,
             "failed_count": 0,
             "failed_ids": [],
+            "next_cursor_id": cursor_after_id,
             "remaining": 0,
             "completed": True,
         }
@@ -538,8 +635,9 @@ def process_reviews_batch(
     ).all()
     reviewer_names = {rid: cname for rid, cname in feedback_rows if rid and cname}
 
-    norm_counts = Counter(normalize_for_duplicate_check(r.review_text) for r in all_reviews)
-    duplicate_texts = {txt for txt, cnt in norm_counts.items() if txt and cnt >= 2}
+    recent_saved_replies: List[str] = [
+        rr.reply_text for rr in existing_reply_rows[-25:] if rr.reply_text
+    ]
 
     now = datetime.now(timezone.utc)
     chunk = pending[: max(1, min(50, int(batch_size)))]
@@ -547,32 +645,42 @@ def process_reviews_batch(
     failed_ids: List[int] = []
 
     for idx, rev in enumerate(chunk):
-        norm_txt = normalize_for_duplicate_check(rev.review_text)
-        var_hint = (rev.id or idx + 1) if norm_txt in duplicate_texts else 0
+        old_reply = replies_by_id.get(rev.id)
         ok = False
         for attempt in range(2):
             try:
                 res = analyze_and_generate_reply(
                     rev,
-                    regenerate=(attempt > 0 or var_hint > 0),
+                    regenerate=(regenerate_all or attempt > 0),
                     use_llm=True,
                     reviewer_name=reviewer_names.get(rev.id),
-                    variation_hint=var_hint + attempt,
+                    variation_hint=idx + attempt,
+                    existing_replies=recent_saved_replies,
+                    avoid_reply=old_reply.reply_text if old_reply else None,
                 )
                 state = upsert_review_ai_state(db, rev, res, commit=False)
                 if not res["is_spam"] and res["reply"].strip():
-                    db.add(
-                        ReviewReply(
-                            review_id=rev.id,
-                            restaurant_id=rev.restaurant_id,
-                            owner_name=owner_name or "Owner",
-                            reply_text=res["reply"].strip(),
-                            offer_id=None,
-                            replied_at=now,
-                            updated_at=now,
+                    reply_txt = res["reply"].strip()
+                    if old_reply is not None:
+                        old_reply.reply_text = reply_txt
+                        old_reply.owner_name = owner_name or old_reply.owner_name
+                        old_reply.updated_at = now
+                    else:
+                        db.add(
+                            ReviewReply(
+                                review_id=rev.id,
+                                restaurant_id=rev.restaurant_id,
+                                owner_name=owner_name or "Owner",
+                                reply_text=reply_txt,
+                                offer_id=None,
+                                replied_at=now,
+                                updated_at=now,
+                            )
                         )
-                    )
                     state.is_posted = True
+                    recent_saved_replies.append(reply_txt)
+                    if len(recent_saved_replies) > 30:
+                        recent_saved_replies = recent_saved_replies[-30:]
                 ok = True
                 break
             except Exception:
@@ -583,15 +691,16 @@ def process_reviews_batch(
             failed_ids.append(rev.id)
 
     db.commit()
-    processed_count = len(done_ids) + succeeded_count
+    next_cursor_id = chunk[-1].id if chunk else cursor_after_id
     remaining = max(0, len(pending) - len(chunk))
     return {
         "total_reviews": total_reviews,
-        "processed_count": processed_count,
+        "processed_count": total_reviews - remaining,
         "newly_processed": succeeded_count,
         "succeeded_count": succeeded_count,
         "failed_count": len(failed_ids),
         "failed_ids": failed_ids,
+        "next_cursor_id": next_cursor_id,
         "remaining": remaining,
         "completed": remaining == 0,
     }

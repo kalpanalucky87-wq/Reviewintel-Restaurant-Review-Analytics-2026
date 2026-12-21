@@ -257,7 +257,7 @@ export function ReviewExplorerPage({
     }
   };
 
-  const handleGenerateAllReplies = async (retryIds = null) => {
+  const handleGenerateAllReplies = async ({ retryIds = null, regenerateAll = false } = {}) => {
     if (!restaurantId || batchRunning) return;
     const isRetry = Array.isArray(retryIds) && retryIds.length > 0;
     setBatchRunning(true);
@@ -266,9 +266,11 @@ export function ReviewExplorerPage({
       total: isRetry ? retryIds.length : (apiCounts.All || apiTotal || 0),
       failedIds: [],
       done: false,
+      mode: regenerateAll ? 'regenerate' : 'pending',
     });
     let cumulative = 0;
     let initialTotal = isRetry ? retryIds.length : null;
+    let cursorAfterId = 0;
     const allFailedIds = [];
     try {
       let done = false;
@@ -278,7 +280,11 @@ export function ReviewExplorerPage({
         let lastErr = null;
         for (let attempt = 0; attempt < 2; attempt += 1) {
           try {
-            res = await generateAiRepliesBatchApi(restaurantId, 10, targetIds);
+            res = await generateAiRepliesBatchApi(restaurantId, 10, {
+              reviewIds: targetIds,
+              regenerateAll,
+              cursorAfterId,
+            });
             lastErr = null;
             break;
           } catch (err) {
@@ -298,11 +304,13 @@ export function ReviewExplorerPage({
           initialTotal = newly + batchFailed.length + rem;
         }
         cumulative += newly;
+        cursorAfterId = res?.next_cursor_id ?? cursorAfterId;
         setBatchProgress({
           processed: cumulative,
           total: initialTotal,
           failedIds: [...allFailedIds],
           done: false,
+          mode: regenerateAll ? 'regenerate' : 'pending',
         });
         done = Boolean(res?.completed);
         if (!done && newly === 0 && batchFailed.length === 0) break;
@@ -316,6 +324,7 @@ export function ReviewExplorerPage({
         total: initialTotal ?? prev?.total ?? cumulative,
         failedIds: allFailedIds,
         done: true,
+        mode: regenerateAll ? 'regenerate' : 'pending',
       }));
       await loadFromApi();
     } finally {
@@ -607,7 +616,12 @@ export function ReviewExplorerPage({
               {!batchRunning && batchProgress.failedIds?.length > 0 && (
                 <button
                   type="button"
-                  onClick={() => handleGenerateAllReplies(batchProgress.failedIds)}
+                  onClick={() =>
+                    handleGenerateAllReplies({
+                      retryIds: batchProgress.failedIds,
+                      regenerateAll: batchProgress.mode === 'regenerate',
+                    })
+                  }
                   className="px-2.5 py-1 rounded-lg bg-[var(--accent-primary)] text-white font-semibold hover:opacity-90"
                 >
                   Retry
@@ -669,12 +683,23 @@ export function ReviewExplorerPage({
             variant="secondary"
             size="sm"
             icon="auto_awesome"
-            onClick={() => handleGenerateAllReplies()}
+            onClick={() => handleGenerateAllReplies({ regenerateAll: false })}
             disabled={!restaurantId || apiTotal === 0 || batchRunning}
           >
-            {batchRunning
+            {batchRunning && batchProgress?.mode !== 'regenerate'
               ? `Replied ${batchProgress?.processed ?? 0} of ${batchProgress?.total ?? 0}...`
               : 'Reply to all pending reviews'}
+          </Button>
+          <Button
+            variant="secondary"
+            size="sm"
+            icon="refresh"
+            onClick={() => handleGenerateAllReplies({ regenerateAll: true })}
+            disabled={!restaurantId || apiTotal === 0 || batchRunning}
+          >
+            {batchRunning && batchProgress?.mode === 'regenerate'
+              ? `Regenerated ${batchProgress?.processed ?? 0} of ${batchProgress?.total ?? 0}...`
+              : 'Regenerate all replies'}
           </Button>
           <Button
             variant="secondary"

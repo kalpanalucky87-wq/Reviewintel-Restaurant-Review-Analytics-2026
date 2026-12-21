@@ -947,10 +947,16 @@ export async function generateAiReviewReplyApi(reviewId, { regenerate = false } 
   });
 }
 
-export async function generateAiRepliesBatchApi(restaurantId, batchSize = 10, reviewIds = null) {
+export async function generateAiRepliesBatchApi(
+  restaurantId,
+  batchSize = 10,
+  { reviewIds = null, regenerateAll = false, cursorAfterId = 0 } = {}
+) {
   const body = {
     restaurant_id: Number(restaurantId),
     batch_size: Number(batchSize),
+    regenerate_all: Boolean(regenerateAll),
+    cursor_after_id: Number(cursorAfterId || 0),
   };
   if (Array.isArray(reviewIds) && reviewIds.length > 0) {
     body.review_ids = reviewIds.map((id) => Number(id));
