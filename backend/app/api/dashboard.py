@@ -13,11 +13,13 @@ from app.schemas.review import (
     AspectHighlightOut,
     DashboardSummaryOut,
     DashboardTrendsOut,
+    MonthlyRatingTrendOut,
     RatingBucketOut,
     RestaurantOut,
     TrendPointOut,
 )
 from app.services.review_metrics import (
+    compute_monthly_rating_trends,
     compute_review_metrics,
     compute_sentiment_trends,
     scoped_review_filters,
@@ -121,6 +123,10 @@ def get_dashboard_summary(
         TrendPointOut(**pt)
         for pt in compute_sentiment_trends(reviews, granularity=granularity)
     ]
+    monthly_rating_trend = [
+        MonthlyRatingTrendOut(**pt)
+        for pt in compute_monthly_rating_trends(reviews)
+    ]
     rating_distribution = [RatingBucketOut(**row) for row in metrics["rating_distribution"]]
     appreciated = [AspectHighlightOut(**row) for row in metrics["appreciated_aspects"]]
     complained = [AspectHighlightOut(**row) for row in metrics["complained_aspects"]]
@@ -147,6 +153,7 @@ def get_dashboard_summary(
         neutral_count=metrics["neutral_count"],
         trend_points=[],
         sentiment_trends=sentiment_trends,
+        monthly_rating_trend=monthly_rating_trend,
         trends=trends_out,
         excluded_count=int(excluded_count),
         rating_distribution=rating_distribution,

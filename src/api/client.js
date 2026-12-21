@@ -295,6 +295,7 @@ export async function fetchDashboardSummaryApi(
     },
     ratingDistribution: data.rating_distribution || [],
     sentimentTrends: data.sentiment_trends || [],
+    monthlyRatingTrend: data.monthly_rating_trend || [],
     excludedCount: data.excluded_count ?? 0,
     trends: data.trends
       ? {

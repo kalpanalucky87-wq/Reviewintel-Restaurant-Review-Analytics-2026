@@ -444,7 +444,7 @@ function DualAxisTrendChart({ trend = [], loading = false }) {
   const [hoverIdx, setHoverIdx] = useState(null);
   const points = useMemo(() => {
     if (!Array.isArray(trend) || trend.length === 0) return [];
-    return trend.slice(-60);
+    return trend;
   }, [trend]);
 
   if (loading && points.length === 0) {
@@ -471,16 +471,19 @@ function DualAxisTrendChart({ trend = [], loading = false }) {
 
   const maxCount = Math.max(1, ...points.map((p) => p.count || 0));
   const w = 680;
-  const h = 190;
-  const padX = 28;
+  const h = 200;
+  const padX = 36;
   const padY = 18;
   const innerW = w - padX * 2;
-  const innerH = h - padY * 2;
-  const barW = Math.max(3, Math.min(14, innerW / points.length - 2));
+  const innerH = h - padY * 2 - 14;
+  const barW = Math.max(12, Math.min(34, innerW / Math.max(1, points.length) - 10));
+
+  const getX = (i) =>
+    padX + (points.length === 1 ? innerW / 2 : (i / (points.length - 1)) * innerW);
 
   const ratingPath = points
     .map((p, i) => {
-      const x = padX + (points.length === 1 ? innerW / 2 : (i / (points.length - 1)) * innerW);
+      const x = getX(i);
       const rVal = Math.max(1, Math.min(5, Number(p.avg_rating || 3)));
       const y = padY + innerH - ((rVal - 1) / 4) * innerH;
       return `${i === 0 ? 'M' : 'L'} ${x.toFixed(1)} ${y.toFixed(1)}`;
@@ -488,35 +491,35 @@ function DualAxisTrendChart({ trend = [], loading = false }) {
     .join(' ');
 
   const activePoint = hoverIdx !== null ? points[hoverIdx] : null;
-  const activeX =
-    hoverIdx !== null
-      ? padX + (points.length === 1 ? innerW / 2 : (hoverIdx / (points.length - 1)) * innerW)
-      : 0;
+  const activeX = hoverIdx !== null ? getX(hoverIdx) : 0;
+  const labelStep = points.length <= 12 ? 1 : Math.ceil(points.length / 10);
 
   return (
     <Card className="flex flex-col gap-3">
       <header className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h2 className="font-headline text-title-lg text-[var(--text-primary)]">
-            Reviews per Day &amp; Cumulative Rating
+            Reviews &amp; Average Rating Trend
           </h2>
           <p className="font-body text-body-sm text-[var(--text-secondary)]">
-            Daily review volume (bars) and running average rating (gold line) up to selected date
+            Monthly review count (bars) and average rating (gold line)
           </p>
         </div>
         {activePoint ? (
           <div className="px-3 py-1 rounded-xl bg-[var(--accent-soft)] border border-[var(--accent-border)] text-xs text-[var(--text-primary)] flex items-center gap-3 tabular-nums">
-            <span className="font-semibold">{activePoint.date}</span>
+            <span className="font-semibold">{activePoint.month || activePoint.date}</span>
             <span>{activePoint.count} reviews</span>
-            <span className="font-semibold text-[var(--accent)]">★ {activePoint.avg_rating}</span>
+            <span className="font-semibold text-[#F0B266]">
+              ★ {Number(activePoint.avg_rating || 0).toFixed(1)}
+            </span>
           </div>
         ) : (
           <div className="flex items-center gap-3 text-xs text-[var(--text-secondary)]">
-            <span className="inline-flex items-center gap-1">
-              <span className="w-2.5 h-2.5 rounded-sm bg-[var(--accent)]/50" /> Reviews/day
+            <span className="inline-flex items-center gap-1.5">
+              <span className="w-2.5 h-2.5 rounded-sm bg-[#F0B266]/45 border border-[#F0B266]" /> Reviews / month
             </span>
-            <span className="inline-flex items-center gap-1">
-              <span className="w-3 h-0.5 bg-[var(--accent)]" /> Avg rating
+            <span className="inline-flex items-center gap-1.5">
+              <span className="w-3.5 h-0.5 bg-[#F0B266]" /> Avg rating (1–5)
             </span>
           </div>
         )}
@@ -525,9 +528,9 @@ function DualAxisTrendChart({ trend = [], loading = false }) {
       <div className="w-full overflow-x-auto">
         <svg
           viewBox={`0 0 ${w} ${h}`}
-          className="w-full min-w-[360px] h-48 select-none"
+          className="w-full min-w-[360px] h-52 select-none"
           role="img"
-          aria-label="Dual axis chart showing daily reviews and average rating"
+          aria-label="Dual axis chart showing monthly reviews and average rating"
           onMouseLeave={() => setHoverIdx(null)}
         >
           {[0, 0.25, 0.5, 0.75, 1].map((t) => {
@@ -546,37 +549,57 @@ function DualAxisTrendChart({ trend = [], loading = false }) {
             );
           })}
 
-          {/* Daily review bars */}
+          {/* Monthly review bars */}
           {points.map((p, i) => {
-            const x = padX + (points.length === 1 ? innerW / 2 : (i / (points.length - 1)) * innerW);
+            const x = getX(i);
             const barH = ((p.count || 0) / maxCount) * innerH;
             const y = padY + innerH - barH;
             return (
               <rect
-                key={p.date}
+                key={p.month_key || p.month || p.date || i}
                 x={x - barW / 2}
                 y={y}
                 width={barW}
                 height={Math.max(2, barH)}
-                rx="2"
-                fill={hoverIdx === i ? 'var(--accent)' : 'var(--accent-soft)'}
-                stroke="var(--accent)"
-                strokeOpacity={hoverIdx === i ? 1 : 0.45}
+                rx="3"
+                fill={hoverIdx === i ? '#F0B266' : 'rgba(240, 178, 102, 0.28)'}
+                stroke="#F0B266"
+                strokeOpacity={hoverIdx === i ? 1 : 0.65}
                 onMouseEnter={() => setHoverIdx(i)}
                 className="transition-all duration-200 cursor-pointer"
               />
             );
           })}
 
-          {/* Average rating line */}
+          {/* Average rating line (#F0B266) */}
           <path
             d={ratingPath}
             fill="none"
-            stroke="var(--accent)"
+            stroke="#F0B266"
             strokeWidth="2.5"
             strokeLinecap="round"
             strokeLinejoin="round"
           />
+
+          {/* Data dots for each month */}
+          {points.map((p, i) => {
+            const x = getX(i);
+            const rVal = Math.max(1, Math.min(5, Number(p.avg_rating || 3)));
+            const y = padY + innerH - ((rVal - 1) / 4) * innerH;
+            return (
+              <circle
+                key={`dot-${p.month_key || p.month || i}`}
+                cx={x}
+                cy={y}
+                r={hoverIdx === i ? 4.5 : 3}
+                fill="#F0B266"
+                stroke="#201E2E"
+                strokeWidth="1.5"
+                onMouseEnter={() => setHoverIdx(i)}
+                className="cursor-pointer"
+              />
+            );
+          })}
 
           {/* Crosshair on hover */}
           {activePoint && (
@@ -585,19 +608,33 @@ function DualAxisTrendChart({ trend = [], loading = false }) {
               x2={activeX}
               y1={padY}
               y2={padY + innerH}
-              stroke="var(--accent)"
+              stroke="#F0B266"
               strokeWidth="1"
               strokeDasharray="3 3"
             />
           )}
 
-          {/* Axis labels */}
-          <text x={4} y={padY + 4} fontSize="10" fill="var(--text-muted)">5.0★</text>
-          <text x={4} y={padY + innerH} fontSize="10" fill="var(--text-muted)">1.0★</text>
-          <text x={padX} y={h - 2} fontSize="10" fill="var(--text-muted)">{points[0].date}</text>
-          <text x={w - padX} y={h - 2} fontSize="10" textAnchor="end" fill="var(--text-muted)">
-            {points[points.length - 1].date}
-          </text>
+          {/* Rating axis labels (1 to 5) */}
+          <text x={2} y={padY + 4} fontSize="10" fill="var(--text-muted)">5.0★</text>
+          <text x={2} y={padY + innerH / 2 + 3} fontSize="10" fill="var(--text-muted)">3.0★</text>
+          <text x={2} y={padY + innerH} fontSize="10" fill="var(--text-muted)">1.0★</text>
+
+          {/* Month labels on X-axis */}
+          {points.map((p, i) => {
+            if (i % labelStep !== 0 && i !== points.length - 1) return null;
+            return (
+              <text
+                key={`lbl-${p.month_key || p.month || i}`}
+                x={getX(i)}
+                y={h - 4}
+                fontSize="10"
+                textAnchor="middle"
+                fill="var(--text-muted)"
+              >
+                {p.month || p.date}
+              </text>
+            );
+          })}
         </svg>
       </div>
     </Card>
@@ -1235,8 +1272,11 @@ export function DashboardPage({
         loading={effectiveLoading}
       />
 
-      {/* 2c. Dual-Axis Reviews & Rating Trend (synced with TimeTravel selectedDate) */}
-      <DualAxisTrendChart trend={snapshot?.trend || []} loading={snapshotLoading} />
+      {/* 2c. Dual-Axis Monthly Reviews & Rating Trend (synced with Period filter) */}
+      <DualAxisTrendChart
+        trend={effectiveSummary?.monthlyRatingTrend || []}
+        loading={effectiveLoading}
+      />
 
       {/* 2d. Reviewer Hotspot & Quick Owner Insights */}
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-6">

@@ -173,3 +173,47 @@ def compute_sentiment_trends(reviews: List[Review], granularity: str = "month") 
         }
         for k in sorted(buckets.keys())
     ]
+
+
+def compute_monthly_rating_trends(reviews: List[Review]) -> List[Dict[str, Any]]:
+    """Group reviews by month and compute review count and average rating (1 decimal)."""
+    buckets: Dict[str, Dict[str, Any]] = {}
+    for r in reviews:
+        d: Optional[date] = getattr(r, "review_date", None) or (
+            r.created_at.date() if getattr(r, "created_at", None) else None
+        )
+        if not d:
+            continue
+        sort_key = d.strftime("%Y-%m")
+        label = d.strftime("%b %y")
+        if sort_key not in buckets:
+            buckets[sort_key] = {
+                "month": label,
+                "month_key": sort_key,
+                "count": 0,
+                "rating_sum": 0.0,
+                "rating_cnt": 0,
+            }
+        buckets[sort_key]["count"] += 1
+        rating_val = (
+            float(r.rating_detail.overall_rating)
+            if getattr(r, "rating_detail", None) is not None
+            else None
+        )
+        if rating_val is not None:
+            buckets[sort_key]["rating_sum"] += rating_val
+            buckets[sort_key]["rating_cnt"] += 1
+
+    out: List[Dict[str, Any]] = []
+    for k in sorted(buckets.keys()):
+        b = buckets[k]
+        avg = round(b["rating_sum"] / b["rating_cnt"], 1) if b["rating_cnt"] > 0 else 0.0
+        out.append(
+            {
+                "month": b["month"],
+                "month_key": b["month_key"],
+                "count": b["count"],
+                "avg_rating": avg,
+            }
+        )
+    return out

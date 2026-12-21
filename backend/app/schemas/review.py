@@ -112,6 +112,13 @@ class TrendPointOut(BaseModel):
     negative: int
 
 
+class MonthlyRatingTrendOut(BaseModel):
+    month: str
+    month_key: str
+    count: int
+    avg_rating: float
+
+
 class DashboardTrendsOut(BaseModel):
     has_previous_data: bool = False
     avg_rating_delta: Optional[float] = None
@@ -144,6 +151,7 @@ class DashboardSummaryOut(BaseModel):
     neutral_count: int
     trend_points: List[TrendPointOut] = Field(default_factory=list)
     sentiment_trends: List[TrendPointOut] = Field(default_factory=list)
+    monthly_rating_trend: List[MonthlyRatingTrendOut] = Field(default_factory=list)
     trends: Optional[DashboardTrendsOut] = None
     excluded_count: int = 0
     rating_distribution: List[RatingBucketOut] = Field(default_factory=list)
