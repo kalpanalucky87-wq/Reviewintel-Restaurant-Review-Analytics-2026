@@ -15,13 +15,15 @@ import {
   fetchOffersApi,
   fetchRepliesApi,
   fetchReviewsApi,
+  generateAiReviewReplyApi,
   getStoredToken,
   saveReplyApi,
   updateReplyApi,
   updateReviewApi,
 } from '../api/client';
 
-const PAGE_SIZE = 15;
+const DEFAULT_PAGE_SIZE = 50;
+const PAGE_SIZE_OPTIONS = [15, 50, 60];
 const SORT_STORAGE_KEY = 'reviewintel_reviews_sort';
 const TOPIC_FILTER_OPTIONS = Array.from(new Set([...ASPECT_OPTIONS, 'Hygiene']));
 
@@ -67,6 +69,7 @@ export function ReviewExplorerPage({
   const [reviewIdsFilter, setReviewIdsFilter] = useState(initialReviewIds);
   const [sortOption, setSortOption] = useState(getStoredSort);
   const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
   const [selectedReview, setSelectedReview] = useState(null);
   const [expandedTextIds, setExpandedTextIds] = useState({});
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
@@ -85,6 +88,9 @@ export function ReviewExplorerPage({
   const [replyDraft, setReplyDraft] = useState('');
   const [replyError, setReplyError] = useState('');
   const [replySaving, setReplySaving] = useState(false);
+  const [aiReplyLoading, setAiReplyLoading] = useState(false);
+  const [aiReplyMeta, setAiReplyMeta] = useState({ sentiment: '', topics: [], language: '' });
+  const [replyCopied, setReplyCopied] = useState(false);
   const [loading, setLoading] = useState(false);
 
   const [addOpen, setAddOpen] = useState(false);
@@ -149,7 +155,7 @@ export function ReviewExplorerPage({
           sortBy: sortOption,
           sortOrder,
           page,
-          pageSize: PAGE_SIZE,
+          pageSize,
         }),
         fetchRepliesApi(restaurantId).catch(() => []),
         fetchOffersApi(restaurantId).catch(() => []),
@@ -169,7 +175,7 @@ export function ReviewExplorerPage({
     } finally {
       setLoading(false);
     }
-  }, [restaurantId, search, sentimentFilter, aspectFilter, ratingFilter, replyStatusFilter, startDate, endDate, reviewIdsFilter, sortOption, sortOrder, page]);
+  }, [restaurantId, search, sentimentFilter, aspectFilter, ratingFilter, replyStatusFilter, startDate, endDate, reviewIdsFilter, sortOption, sortOrder, page, pageSize]);
 
   useEffect(() => {
     loadFromApi();
@@ -190,6 +196,26 @@ export function ReviewExplorerPage({
 
   const displayedItems = apiItems;
 
+  const runAiReplyAgent = async (review, { regenerate = false } = {}) => {
+    if (!review?.dbId) return;
+    setAiReplyLoading(true);
+    setReplyError('');
+    setReplyCopied(false);
+    try {
+      const res = await generateAiReviewReplyApi(review.dbId, { regenerate });
+      setReplyDraft(res?.reply || '');
+      setAiReplyMeta({
+        sentiment: res?.sentiment || review.sentiment || '',
+        topics: Array.isArray(res?.topics) && res.topics.length > 0 ? res.topics : (review.aspects || []),
+        language: res?.language || 'English',
+      });
+    } catch (err) {
+      setReplyError(err?.message || 'Unable to generate AI reply right now.');
+    } finally {
+      setAiReplyLoading(false);
+    }
+  };
+
   const openReplyModal = (review) => {
     const existing = repliesByReviewId[review.dbId];
     const match = matchOfferForReview(review, eligibleOffers);
@@ -198,6 +224,12 @@ export function ReviewExplorerPage({
     setOfferCleared(false);
     setReplyModalReview(review);
     setReplyError('');
+    setReplyCopied(false);
+    setAiReplyMeta({
+      sentiment: review.sentiment || '',
+      topics: Array.isArray(review.aspects) ? review.aspects : [],
+      language: '',
+    });
 
     if (existing) {
       setSelectedOfferId(existing.offer_id || null);
@@ -207,9 +239,21 @@ export function ReviewExplorerPage({
       setSelectedOfferId(match.offer?.id || null);
       setReplyDraft(pendingOfferText);
     } else {
-      const initialOffer = match.offer || null;
-      setSelectedOfferId(initialOffer?.id || null);
-      setReplyDraft(buildSmartReplyDraft(review, initialOffer, review.restaurantName || 'our restaurant'));
+      setSelectedOfferId(null);
+      setReplyDraft('');
+      runAiReplyAgent(review, { regenerate: false });
+    }
+  };
+
+  const handleCopyReply = async () => {
+    const text = replyDraft.trim();
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+      setReplyCopied(true);
+      setTimeout(() => setReplyCopied(false), 2000);
+    } catch {
+      setReplyError('Unable to copy to clipboard.');
     }
   };
 
@@ -275,10 +319,10 @@ export function ReviewExplorerPage({
     }
   };
 
-  const totalPages = Math.max(1, Math.ceil(apiTotal / PAGE_SIZE));
+  const totalPages = Math.max(1, Math.ceil(apiTotal / pageSize));
   const safePage = Math.min(page, totalPages);
-  const startIndex = apiTotal === 0 ? 0 : (safePage - 1) * PAGE_SIZE + 1;
-  const endIndex = Math.min(safePage * PAGE_SIZE, apiTotal);
+  const startIndex = apiTotal === 0 ? 0 : (safePage - 1) * pageSize + 1;
+  const endIndex = Math.min(safePage * pageSize, apiTotal);
 
   const pillLabels = {
     All: `All (${(apiCounts.All ?? 0).toLocaleString()})`,
@@ -984,6 +1028,24 @@ export function ReviewExplorerPage({
               Next
             </button>
           </div>
+          <label className="inline-flex items-center gap-2 font-body text-body-sm text-light-on-surface-variant">
+            <span>Reviews per page</span>
+            <select
+              aria-label="Reviews per page"
+              value={pageSize}
+              onChange={(e) => {
+                setPageSize(Number(e.target.value));
+                setPage(1);
+              }}
+              className="min-h-[40px] px-3 py-2 rounded-lg bg-light-surface-container-lowest border border-light-outline-variant font-label text-label-sm text-light-on-surface hover:bg-light-surface-container focus:outline-none focus:ring-2 focus:ring-[var(--accent-primary)] transition-colors duration-state-change cursor-pointer"
+            >
+              {PAGE_SIZE_OPTIONS.map((size) => (
+                <option key={size} value={size}>
+                  {size}
+                </option>
+              ))}
+            </select>
+          </label>
           <span className="font-body text-body-sm text-light-on-surface-variant tabular-nums">
             Showing {startIndex}–{endIndex} of {apiTotal.toLocaleString()}{' '}
             {hasActiveFilters ? 'filtered reviews' : 'reviews'}
@@ -1001,11 +1063,14 @@ export function ReviewExplorerPage({
         >
           <div className="w-full max-w-lg ri-card p-6 flex flex-col gap-4">
             <div className="flex items-center justify-between gap-2 pb-3 border-b border-[var(--border-subtle)]">
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <h3 className="font-headline text-title-lg text-[var(--text-primary)]">
                   Reply to {replyModalReview.id}
                 </h3>
-                <SentimentBadge sentiment={replyModalReview.sentiment} />
+                <SentimentBadge sentiment={aiReplyMeta.sentiment || replyModalReview.sentiment} />
+                {aiReplyMeta.language && (
+                  <Badge tone="muted">{aiReplyMeta.language}</Badge>
+                )}
               </div>
               <button
                 type="button"
@@ -1017,9 +1082,27 @@ export function ReviewExplorerPage({
               </button>
             </div>
 
-            <p className="p-3 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] font-body text-body-sm text-[var(--text-secondary)] italic">
-              &ldquo;{replyModalReview.text}&rdquo;
-            </p>
+            <div className="p-3 rounded-xl bg-[var(--bg-surface-subtle)] border border-[var(--border-subtle)] flex flex-col gap-2">
+              <p className="font-body text-body-sm text-[var(--text-secondary)] italic">
+                &ldquo;{replyModalReview.text}&rdquo;
+              </p>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="font-label text-[11px] text-[var(--text-secondary)] mr-1">
+                  Topics:
+                </span>
+                {(aiReplyMeta.topics && aiReplyMeta.topics.length > 0
+                  ? aiReplyMeta.topics
+                  : replyModalReview.aspects || []
+                ).map((topic) => (
+                  <span
+                    key={topic}
+                    className="px-2 py-0.5 rounded-full text-[11px] font-label bg-[var(--accent-soft)] text-[var(--accent-primary)] border border-[var(--accent-border)]"
+                  >
+                    {topic}
+                  </span>
+                ))}
+              </div>
+            </div>
 
             {/* Smart Offer Suggestion Card */}
             {suggestedMatch.offer ? (
@@ -1092,16 +1175,23 @@ export function ReviewExplorerPage({
             )}
 
             <form onSubmit={handleSendReply} className="flex flex-col gap-3">
+              {aiReplyLoading && (
+                <div className="flex items-center gap-2 text-xs font-label text-[var(--accent-primary)]">
+                  <Icon name="auto_awesome" size={15} />
+                  <span>Analyzing review &amp; generating reply...</span>
+                </div>
+              )}
               <textarea
                 rows={4}
                 value={replyDraft}
+                disabled={aiReplyLoading}
                 onChange={(e) => {
                   setReplyDraft(e.target.value);
                   setReplyError('');
                 }}
-                placeholder="Write your reply to the customer..."
+                placeholder={aiReplyLoading ? 'Generating personalized reply...' : 'Write your reply to the customer...'}
                 aria-label="Owner reply text"
-                className="w-full p-3 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-body-md text-[var(--text-primary)]"
+                className="w-full p-3 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-body-md text-[var(--text-primary)] disabled:opacity-60"
               />
               {replyError && (
                 <p role="alert" className="text-xs text-[var(--sentiment-negative)]">
@@ -1109,16 +1199,30 @@ export function ReviewExplorerPage({
                 </p>
               )}
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <Button
-                  type="button"
-                  variant="secondary"
-                  size="sm"
-                  icon="auto_awesome"
-                  onClick={handleSuggestReply}
-                  className="min-h-[40px]"
-                >
-                  Suggest reply
-                </Button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    icon="auto_awesome"
+                    disabled={aiReplyLoading}
+                    onClick={() => runAiReplyAgent(replyModalReview, { regenerate: true })}
+                    className="min-h-[40px]"
+                  >
+                    {aiReplyLoading ? 'Generating...' : 'Regenerate'}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    icon="content_copy"
+                    disabled={aiReplyLoading || !replyDraft.trim()}
+                    onClick={handleCopyReply}
+                    className="min-h-[40px]"
+                  >
+                    {replyCopied ? 'Copied!' : 'Copy'}
+                  </Button>
+                </div>
                 <div className="flex items-center gap-2">
                   <Button
                     type="button"
@@ -1133,10 +1237,10 @@ export function ReviewExplorerPage({
                     type="submit"
                     variant="primary"
                     size="sm"
-                    disabled={replySaving}
+                    disabled={replySaving || aiReplyLoading}
                     className="min-h-[40px]"
                   >
-                    {replySaving ? 'Sending...' : 'Send reply'}
+                    {replySaving ? 'Posting...' : 'Post reply'}
                   </Button>
                 </div>
               </div>

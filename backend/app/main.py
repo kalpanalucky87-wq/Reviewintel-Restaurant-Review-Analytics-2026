@@ -19,6 +19,7 @@ from app.api.engagement import router as engagement_router
 from app.api.health_advisor import router as health_advisor_router
 from app.api.insights import router as insights_router
 from app.api.menu import router as menu_router
+from app.api.notifications import router as notifications_router
 from app.api.reports import router as reports_router
 from app.api.restaurants import router as restaurants_router
 from app.api.reviews import router as reviews_router
@@ -36,6 +37,7 @@ from app.models.health import (
     BusinessChecklistItem,
 )
 from app.models.engagement import RestaurantOffer, ReviewReply
+from app.models.notification import Notification, NotificationPreference
 from app.models.menu import (
     CustomerRequestState,
     MenuDishIdea,
@@ -139,6 +141,7 @@ app.include_router(ambience_router)
 app.include_router(health_advisor_router)
 app.include_router(insights_router)
 app.include_router(engagement_router)
+app.include_router(notifications_router)
 
 
 @app.get("/api/health", tags=["System"])

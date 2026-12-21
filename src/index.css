@@ -30,19 +30,19 @@
 :root,
 html[data-theme='plum-gold'] {
   color-scheme: dark;
-  --bg: #160A17;
-  --sidebar: #241329;
-  --card: #2A1830;
-  --accent: #E9B872;
-  --accent-2: #B9843B;
-  --accent-soft: rgba(233, 184, 114, 0.16);
-  --text: #F8F1F6;
-  --text-muted: #C8B8C8;
+  --bg: #14131C;
+  --sidebar: #2A1B4D;
+  --card: #201E2E;
+  --accent: #F0B266;
+  --accent-2: #D49245;
+  --accent-soft: rgba(240, 178, 102, 0.16);
+  --text: #FFFFFF;
+  --text-muted: rgba(255, 255, 255, 0.82);
   --border: rgba(255, 255, 255, 0.12);
-  --glow-1: rgba(107, 45, 123, 0.28);
-  --glow-2: rgba(122, 31, 61, 0.26);
+  --glow-1: rgba(42, 27, 77, 0.34);
+  --glow-2: rgba(240, 178, 102, 0.14);
   --shadow: 0 12px 32px rgba(0, 0, 0, 0.48);
-  --chart-track: rgba(233, 184, 114, 0.18);
+  --chart-track: rgba(240, 178, 102, 0.18);
 
   /* Fixed theme-independent sentiment & rating colours */
   --positive: #22c55e;
@@ -51,22 +51,22 @@ html[data-theme='plum-gold'] {
 
   /* Mapped semantic variables used across all pages */
   --bg-page: var(--bg);
-  --bg-card: rgba(42, 24, 48, 0.78);
-  --bg-elevated: rgba(54, 31, 62, 0.85);
-  --bg-header: rgba(22, 10, 23, 0.82);
-  --bg-hero-start: #3B1845;
-  --bg-hero-end: #241329;
+  --bg-card: #201E2E;
+  --bg-elevated: #28253A;
+  --bg-header: rgba(20, 19, 28, 0.9);
+  --bg-hero-start: #2A1B4D;
+  --bg-hero-end: #201E2E;
   --bg-surface-subtle: rgba(255, 255, 255, 0.05);
   --bg-track: var(--chart-track);
   --accent-primary: var(--accent);
-  --accent-primary-hover: #F3CB8E;
+  --accent-primary-hover: #F5C585;
   --accent-gold: var(--accent);
   --accent-gold-deep: var(--accent-2);
   --accent-orange: var(--accent);
   --accent-orange-tint: var(--accent-soft);
-  --accent-orange-border: rgba(233, 184, 114, 0.38);
+  --accent-orange-border: rgba(240, 178, 102, 0.38);
   --accent-tint: var(--accent-soft);
-  --accent-border: rgba(233, 184, 114, 0.38);
+  --accent-border: rgba(240, 178, 102, 0.38);
   --text-primary: var(--text);
   --text-secondary: var(--text-muted);
   --border-subtle: var(--border);
@@ -297,7 +297,7 @@ html {
 }
 
 html.dark .ri-card {
-  background-color: rgba(42, 24, 48, 0.8);
+  background-color: var(--card);
   backdrop-filter: blur(10px);
   -webkit-backdrop-filter: blur(10px);
   border-radius: 18px;
@@ -646,9 +646,13 @@ html.dark .ri-btn-3d-secondary {
 }
 
 /* Royal Plum & Gold Dark Mode Component Overrides */
-html.dark .ri-card,
-html.dark aside {
+html.dark .ri-card {
   background-color: var(--plum-card);
+  backdrop-filter: blur(12px);
+}
+
+html.dark aside {
+  background-color: var(--sidebar);
   backdrop-filter: blur(12px);
 }
 
@@ -685,6 +689,10 @@ html.dark aside > div > div:last-child button:hover:not(.bg-\[var\(--accent-prim
   background-color: var(--plum-raised) !important;
   color: var(--pearl-text) !important;
   transform: translateX(3px);
+}
+
+html.dark tbody tr {
+  background-color: var(--card);
 }
 
 html.dark tbody tr.bg-teal-surface\/30 {

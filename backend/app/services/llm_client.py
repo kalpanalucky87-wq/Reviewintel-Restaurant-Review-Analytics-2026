@@ -280,3 +280,53 @@ def synthesize_reviews(
             type(exc).__name__,
         )
         return None
+
+
+def generate_chat_completion(
+    messages: List[Dict[str, str]],
+    *,
+    temperature: float = 0.5,
+    max_tokens: int = 450,
+) -> Optional[str]:
+    """Run a general chat completion using the configured Groq LLM provider.
+
+    Returns None when disabled, unconfigured, or on timeout/rate-limit/error.
+    """
+    settings = get_settings()
+    provider = (settings.llm_provider or "groq").strip().lower()
+    if provider in ("", "none", "disabled", "off") or provider != "groq":
+        return None
+
+    api_key = (settings.groq_api_key or "").strip()
+    if not api_key:
+        return None
+
+    model = (settings.groq_model or "").strip() or "llama-3.1-8b-instant"
+    timeout_seconds = float(settings.groq_timeout_seconds)
+    reasoning_effort = (settings.groq_reasoning_effort or "").strip().lower()
+    clamped_temp = max(0.0, min(1.0, float(temperature)))
+    clamped_tokens = max(120, int(max_tokens))
+
+    try:
+        if Groq is not None:
+            return _call_groq_sdk(
+                api_key=api_key,
+                model=model,
+                messages=messages,
+                temperature=clamped_temp,
+                max_tokens=clamped_tokens,
+                reasoning_effort=reasoning_effort,
+                timeout_seconds=timeout_seconds,
+            )
+        return _call_groq_http(
+            api_key=api_key,
+            model=model,
+            messages=messages,
+            temperature=clamped_temp,
+            max_tokens=clamped_tokens,
+            reasoning_effort=reasoning_effort,
+            timeout_seconds=timeout_seconds,
+        )
+    except Exception as exc:
+        logger.warning("Groq chat completion error (%s); using fallback.", type(exc).__name__)
+        return None

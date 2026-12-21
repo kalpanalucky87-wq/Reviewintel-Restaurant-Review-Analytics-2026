@@ -319,7 +319,7 @@ export async function fetchReviewsApi({
   sortBy = 'rating',
   sortOrder = 'desc',
   page = 1,
-  pageSize = 15,
+  pageSize = 50,
 }) {
   const params = new URLSearchParams();
   if (restaurantId) params.set('restaurant_id', String(restaurantId));
@@ -891,4 +891,52 @@ export async function fetchAnalyticsSnapshotApi(restaurantId, dateStr, { signal 
   if (restaurantId) params.set('restaurant_id', String(restaurantId));
   if (dateStr) params.set('date', dateStr);
   return request(`/api/analytics/snapshot?${params.toString()}`, { signal });
+}
+
+export async function fetchNotificationsApi(filter = 'all', restaurantId = '') {
+  const params = new URLSearchParams();
+  params.set('filter', filter || 'all');
+  if (restaurantId) params.set('restaurant_id', String(restaurantId));
+  return request(`/api/notifications?${params.toString()}`);
+}
+
+export async function fetchUnreadNotificationsCountApi(restaurantId = '') {
+  const qs = restaurantId ? `?restaurant_id=${encodeURIComponent(restaurantId)}` : '';
+  return request(`/api/notifications/unread-count${qs}`);
+}
+
+export async function markNotificationReadApi(notificationId) {
+  return request(`/api/notifications/${encodeURIComponent(notificationId)}/read`, {
+    method: 'PATCH',
+  });
+}
+
+export async function markAllNotificationsReadApi() {
+  return request('/api/notifications/mark-all-read', {
+    method: 'POST',
+  });
+}
+
+export async function deleteNotificationApi(notificationId) {
+  return request(`/api/notifications/${encodeURIComponent(notificationId)}`, {
+    method: 'DELETE',
+  });
+}
+
+export async function fetchNotificationPreferencesApi() {
+  return request('/api/notifications/preferences');
+}
+
+export async function updateNotificationPreferencesApi(payload) {
+  return request('/api/notifications/preferences', {
+    method: 'PUT',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function generateAiReviewReplyApi(reviewId, { regenerate = false } = {}) {
+  return request(`/api/reviews/${encodeURIComponent(reviewId)}/ai-reply`, {
+    method: 'POST',
+    body: JSON.stringify({ regenerate: Boolean(regenerate) }),
+  });
 }

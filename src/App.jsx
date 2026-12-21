@@ -36,6 +36,7 @@ const RecommendationsPage = lazy(() => import('./pages/RecommendationsPage').the
 const CompetitorsPage = lazy(() => import('./pages/CompetitorsPage').then((m) => ({ default: m.CompetitorsPage })));
 const ReviewQualityPage = lazy(() => import('./pages/ReviewQualityPage').then((m) => ({ default: m.ReviewQualityPage })));
 const OffersPage = lazy(() => import('./pages/OffersPage').then((m) => ({ default: m.OffersPage })));
+const NotificationsPage = lazy(() => import('./pages/NotificationsPage').then((m) => ({ default: m.NotificationsPage })));
 const SettingsPage = lazy(() => import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })));
 
 function PageLoader() {
@@ -63,6 +64,7 @@ import {
   fetchDashboardSummaryApi,
   fetchMeApi,
   fetchRestaurantsApi,
+  fetchUnreadNotificationsCountApi,
   getStoredToken,
   getStoredUser,
   logoutApi,
@@ -121,6 +123,7 @@ const VALID_VIEWS = new Set([
   'recommendations',
   'competitors',
   'quality',
+  'notifications',
   'settings',
   'login',
 ]);
@@ -277,6 +280,7 @@ export default function App() {
   const [pendingOfferReplyText, setPendingOfferReplyText] = useState('');
   const [pendingOfferPrefill, setPendingOfferPrefill] = useState(null);
   const [refreshTick, setRefreshTick] = useState(0);
+  const [unreadNotifications, setUnreadNotifications] = useState(0);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [refreshFeedback, setRefreshFeedback] = useState(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -407,6 +411,24 @@ export default function App() {
       }
     }
     loadSummary();
+    return () => {
+      cancelled = true;
+    };
+  }, [isAuthenticated, restaurantId, refreshTick]);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!isAuthenticated) {
+      setUnreadNotifications(0);
+      return undefined;
+    }
+    fetchUnreadNotificationsCountApi(restaurantId)
+      .then((res) => {
+        if (!cancelled) {
+          setUnreadNotifications(Number(res?.unread_count ?? 0));
+        }
+      })
+      .catch(() => {});
     return () => {
       cancelled = true;
     };
@@ -636,7 +658,7 @@ export default function App() {
     <div className="relative min-h-screen bg-[var(--bg-page)] text-[var(--text-primary)] flex">
       <ReviewsToInsightsBg intensity={activeView === 'dashboard' ? 'light' : 'faint'} />
       {/* Desktop Left Sidebar */}
-      <aside className="ri-sidebar relative z-10 hidden lg:flex lg:flex-col lg:w-64 lg:shrink-0 lg:sticky lg:top-3 lg:my-3 lg:ml-3 lg:h-[calc(100vh-1.5rem)] lg:rounded-2xl bg-[var(--bg-card)] border-r border-[var(--border-subtle)] overflow-hidden">
+      <aside className="ri-sidebar relative z-10 hidden lg:flex lg:flex-col lg:w-64 lg:shrink-0 lg:sticky lg:top-3 lg:my-3 lg:ml-3 lg:h-[calc(100vh-1.5rem)] lg:rounded-2xl bg-[var(--sidebar)] border-r border-[var(--border-subtle)] overflow-hidden">
         <SectionErrorBoundary name="Navigation Sidebar">
           <SidebarNav
             activeView={activeView}
@@ -654,7 +676,7 @@ export default function App() {
             className="fixed inset-0 bg-black/50 backdrop-blur-[1px]"
             onClick={() => setMobileMenuOpen(false)}
           />
-          <aside className="ri-sidebar relative z-10 w-72 max-w-[82vw] h-full rounded-r-2xl bg-[var(--bg-card)] border-r border-[var(--border-subtle)] shadow-xl overflow-hidden">
+          <aside className="ri-sidebar relative z-10 w-72 max-w-[82vw] h-full rounded-r-2xl bg-[var(--sidebar)] border-r border-[var(--border-subtle)] shadow-xl overflow-hidden">
             <SectionErrorBoundary name="Mobile Navigation">
               <SidebarNav
                 activeView={activeView}
@@ -683,7 +705,9 @@ export default function App() {
               <span className="font-headline text-title-lg text-[var(--text-primary)] truncate">
                 {activeView === 'settings'
                   ? 'Settings & Profile'
-                  : TABS.find((t) => t.id === activeView)?.label || 'Overview'}
+                  : activeView === 'notifications'
+                    ? 'Notifications'
+                    : TABS.find((t) => t.id === activeView)?.label || 'Overview'}
               </span>
             </div>
 
@@ -724,6 +748,24 @@ export default function App() {
                 <ThemeSwitcher />
               </SectionErrorBoundary>
               <ThemeToggle />
+              <button
+                type="button"
+                onClick={() => navigate('notifications')}
+                aria-label={`Notifications (${unreadNotifications} unread)`}
+                title="Notifications"
+                className={`relative inline-flex items-center justify-center w-9 h-9 rounded-full border transition-colors ${
+                  activeView === 'notifications'
+                    ? 'bg-[var(--accent)] text-[var(--bg)] border-[var(--accent)]'
+                    : 'bg-[var(--bg-elevated)] border-[var(--border-subtle)] text-[var(--text-primary)] hover:bg-[var(--accent-tint)] hover:text-[var(--accent-primary)] hover:border-[var(--accent-border)]'
+                }`}
+              >
+                <Icon name="notifications" size={18} />
+                {unreadNotifications > 0 && (
+                  <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-[var(--sentiment-negative)] text-white font-mono text-[10px] font-bold flex items-center justify-center leading-none shadow">
+                    {unreadNotifications > 99 ? '99+' : unreadNotifications}
+                  </span>
+                )}
+              </button>
               {user && (
                 <button
                   type="button"
@@ -1041,6 +1083,15 @@ export default function App() {
               <ReviewQualityPage
                 restaurantId={restaurantId}
                 onReviewsChanged={() => setRefreshTick((t) => t + 1)}
+              />
+            }
+          />
+          <Route
+            path="/notifications"
+            element={
+              <NotificationsPage
+                restaurantId={restaurantId}
+                onUnreadCountChange={(cnt) => setUnreadNotifications(cnt)}
               />
             }
           />

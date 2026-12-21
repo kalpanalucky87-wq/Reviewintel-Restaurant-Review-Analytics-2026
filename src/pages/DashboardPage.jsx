@@ -625,16 +625,16 @@ export function DashboardPage({
   const useSnapshotStats = dateRange === 'all' && snapshot?.has_data;
   const activeStats = useSnapshotStats
     ? {
-        ...baseStats,
-        totalReviews: snapshot.total_reviews,
-        avgRating: snapshot.avg_rating,
-        positiveCount: snapshot.positive_count,
-        neutralCount: snapshot.neutral_count,
-        negativeCount: snapshot.negative_count,
-        positivePct: snapshot.positive_pct,
-        neutralPct: snapshot.neutral_pct,
-        negativePct: snapshot.negative_pct,
-      }
+      ...baseStats,
+      totalReviews: snapshot.total_reviews,
+      avgRating: snapshot.avg_rating,
+      positiveCount: snapshot.positive_count,
+      neutralCount: snapshot.neutral_count,
+      negativeCount: snapshot.negative_count,
+      positivePct: snapshot.positive_pct,
+      neutralPct: snapshot.neutral_pct,
+      negativePct: snapshot.negative_pct,
+    }
     : baseStats;
   const restaurantId = activeStats?.id || restaurant?.id || '';
   const totalReviews = activeStats.totalReviews ?? 0;
@@ -798,8 +798,8 @@ export function DashboardPage({
     ? topAction.supporting_count >= 5
       ? { label: 'High', tone: 'negative' }
       : topAction.supporting_count >= 2
-      ? { label: 'Medium', tone: 'neutral' }
-      : { label: 'Low', tone: 'positive' }
+        ? { label: 'Medium', tone: 'neutral' }
+        : { label: 'Low', tone: 'positive' }
     : null;
 
   const handleCopySummary = async () => {
@@ -825,7 +825,7 @@ export function DashboardPage({
       ['Negative %', `${activeStats.negativePct ?? 0}% (${activeStats.negativeCount ?? 0})`],
       ['Top Praises', appreciated.slice(0, 3).map((a) => `${a.name} (${a.count})`).join('; ') || 'None'],
       ['Top Issues', complained.slice(0, 3).map((c) => `${c.name} (${c.count})`).join('; ') || 'None'],
-      ['AI Summary', (aiSummary || '').replace(/\r?\n/g, ' ')],
+      ['AI ', (aiSummary || '').replace(/\r?\n/g, ' ')],
     ];
     const csv = rows
       .map((cols) => cols.map((val) => `"${String(val).replace(/"/g, '""')}"`).join(','))
@@ -955,7 +955,7 @@ export function DashboardPage({
         </div>
       )}
 
-      {/* 1. AI Summary Card (Light Maroon Tint) */}
+      {/* 1. AI  Card (Light Maroon Tint) */}
       <section
         aria-label="AI Review Summary"
         className="rounded-[16px] p-6 bg-[var(--accent-tint)] border border-[var(--accent-border)] shadow-sm flex flex-col gap-2"
@@ -964,7 +964,7 @@ export function DashboardPage({
           <div className="flex items-center gap-2">
             <Icon name="auto_awesome" size={18} className="text-[var(--accent-primary)]" />
             <h2 className="font-headline text-title-lg text-[var(--text-primary)]">
-              AI Summary
+              AI
             </h2>
           </div>
           <div className="flex items-center gap-3">
@@ -1358,20 +1358,20 @@ export function DashboardPage({
                 const starNum = parseFloat(String(row.star || '').replace(/[^0-9.]/g, ''));
                 const barTone = getRatingTone(starNum);
                 return (
-                <div key={row.star} className="flex items-center gap-3">
-                  <span className="font-label text-label-sm w-10 text-[var(--text-primary)] tabular-nums">
-                    {row.star.replace('★', ' st')}
-                  </span>
-                  <div className="flex-1 h-2.5 rounded-full bg-[var(--bg-track)] overflow-hidden">
-                    <div
-                      className="h-2.5 rounded-full transition-all duration-state-change"
-                      style={{ width: `${row.pct}%`, backgroundColor: barTone.color }}
-                    />
+                  <div key={row.star} className="flex items-center gap-3">
+                    <span className="font-label text-label-sm w-10 text-[var(--text-primary)] tabular-nums">
+                      {row.star.replace('★', ' st')}
+                    </span>
+                    <div className="flex-1 h-2.5 rounded-full bg-[var(--bg-track)] overflow-hidden">
+                      <div
+                        className="h-2.5 rounded-full transition-all duration-state-change"
+                        style={{ width: `${row.pct}%`, backgroundColor: barTone.color }}
+                      />
+                    </div>
+                    <span className="font-mono text-mono-sm w-24 text-right text-[var(--text-secondary)] tabular-nums">
+                      {row.pct}% ({row.count})
+                    </span>
                   </div>
-                  <span className="font-mono text-mono-sm w-24 text-right text-[var(--text-secondary)] tabular-nums">
-                    {row.pct}% ({row.count})
-                  </span>
-                </div>
                 );
               })}
             </div>

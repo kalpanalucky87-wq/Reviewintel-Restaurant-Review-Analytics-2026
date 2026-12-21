@@ -4,11 +4,12 @@ from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
 from app.api.deps import get_current_user
 from app.db.session import get_db
 from app.models import Restaurant, RestaurantOffer, Review, ReviewReply
+from app.services.review_reply_agent import analyze_and_generate_reply
 
 router = APIRouter(tags=["Engagement"])
 
@@ -210,6 +211,42 @@ def update_reply(
     db.commit()
     db.refresh(reply)
     return ReplyOut.model_validate(reply, from_attributes=True)
+
+
+class AiReplyIn(BaseModel):
+    regenerate: bool = False
+
+
+class AiReplyOut(BaseModel):
+    review_id: int
+    sentiment: str
+    rating: float
+    topics: List[str]
+    language: str
+    reply: str
+    used_llm: bool
+
+
+@router.post("/api/reviews/{review_id}/ai-reply", response_model=AiReplyOut)
+def generate_ai_review_reply(
+    review_id: int,
+    payload: Optional[AiReplyIn] = None,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> AiReplyOut:
+    del current_user
+    review = db.scalar(
+        select(Review)
+        .options(joinedload(Review.rating_detail), joinedload(Review.restaurant))
+        .where(Review.id == review_id)
+    )
+    if not review:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Review not found.")
+    result = analyze_and_generate_reply(
+        review,
+        regenerate=bool(payload.regenerate) if payload else False,
+    )
+    return AiReplyOut(**result)
 
 
 @router.delete("/api/replies/{review_id}", status_code=status.HTTP_204_NO_CONTENT)

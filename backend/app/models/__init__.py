@@ -14,6 +14,7 @@ from app.models.menu import (
     MenuReviewState,
     ReviewDishExtraction,
 )
+from app.models.notification import Notification, NotificationPreference
 from app.models.report import BusinessReport, CustomerFeedback, ReportSchedule
 from app.models.restaurant import Restaurant
 from app.models.review import Review
@@ -42,4 +43,6 @@ __all__ = [
     "BusinessAssumptionState",
     "BusinessActionTask",
     "BusinessChecklistItem",
+    "Notification",
+    "NotificationPreference",
 ]
