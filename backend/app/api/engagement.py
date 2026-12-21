@@ -245,13 +245,17 @@ class AiReplyOut(BaseModel):
 
 class AiBatchIn(BaseModel):
     restaurant_id: int
-    batch_size: int = Field(default=20, ge=1, le=50)
+    batch_size: int = Field(default=10, ge=1, le=50)
+    review_ids: Optional[List[int]] = None
 
 
 class AiBatchOut(BaseModel):
     total_reviews: int
     processed_count: int
     newly_processed: int
+    succeeded_count: int = 0
+    failed_count: int = 0
+    failed_ids: List[int] = Field(default_factory=list)
     remaining: int
     completed: bool
 
@@ -268,6 +272,7 @@ def run_ai_reviews_batch(
         payload.restaurant_id,
         owner_name=owner_name,
         batch_size=payload.batch_size,
+        review_ids_filter=payload.review_ids,
     )
     return AiBatchOut(**res)
 

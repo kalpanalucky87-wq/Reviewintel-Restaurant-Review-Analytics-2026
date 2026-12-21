@@ -78,8 +78,8 @@ def normalize_for_duplicate_check(text: str) -> str:
     return re.sub(r"\s+", " ", re.sub(r"[^a-z0-9\u0900-\u0CFF]+", " ", (text or "").lower())).strip()
 
 
-def is_heuristic_spam(review: Review, duplicate_texts: Optional[Set[str]] = None) -> bool:
-    """Detect obvious spam: links, phone numbers, ads/promos, gibberish, or copy-pasted duplicates."""
+def is_heuristic_spam(review: Review) -> bool:
+    """Detect obvious spam: links, phone numbers, ads/promos, or gibberish."""
     text = (review.review_text or "").strip()
     if len(text) < 4:
         return True
@@ -91,10 +91,6 @@ def is_heuristic_spam(review: Review, duplicate_texts: Optional[Set[str]] = None
     alpha_chars = sum(1 for ch in text if ch.isalpha())
     if len(text) >= 8 and alpha_chars / max(1, len(text)) < 0.35:
         return True
-    if duplicate_texts:
-        norm = normalize_for_duplicate_check(text)
-        if len(norm) >= 12 and norm in duplicate_texts:
-            return True
     if (review.quality_status or "").strip().lower() in ("spam", "suspected fake"):
         return True
     return False
@@ -296,9 +292,9 @@ def analyze_and_generate_reply(
     review: Review,
     *,
     regenerate: bool = False,
-    duplicate_texts: Optional[Set[str]] = None,
     use_llm: bool = True,
     reviewer_name: Optional[str] = None,
+    variation_hint: int = 0,
 ) -> Dict[str, Any]:
     """Classify a review (Positive/Neutral/Negative/Spam) and generate an owner reply when not Spam."""
     rating = float(review.rating_detail.overall_rating) if review.rating_detail else 3.0
@@ -306,7 +302,7 @@ def analyze_and_generate_reply(
     language = detect_review_language(review.review_text)
     restaurant_name = review.restaurant.short_name if review.restaurant else "our restaurant"
 
-    if is_heuristic_spam(review, duplicate_texts=duplicate_texts):
+    if is_heuristic_spam(review):
         return {
             "review_id": review.id,
             "sentiment": "Spam",
@@ -325,7 +321,8 @@ def analyze_and_generate_reply(
         system_prompt = (
             "You are an AI review-reply agent writing public replies on behalf of a restaurant owner.\n"
             "First classify the review into ONE of: Positive, Neutral, Negative, or Spam.\n"
-            "Spam means: ads or promotions, links or phone numbers, random or meaningless text, repeated or copy-pasted text, off-topic content not about the restaurant, or fake-looking reviews.\n"
+            "Spam means: ads or promotions, links or phone numbers, random or meaningless text, or off-topic content not about the restaurant.\n"
+            "Note: Real customers sometimes write short or similar phrases; do NOT mark normal restaurant reviews as Spam just because phrasing is common.\n"
             "If Spam: set sentiment=\"Spam\", reply=\"\", and topics=[].\n"
             "If NOT Spam, extract main topics from ONLY: Food Quality, Taste, Staff Behaviour, Service Speed, Price, Cleanliness, and follow these reply rules:\n"
             "1. POSITIVE (rating 4-5): warm thank-you reply mentioning what the customer praised, expressing gratitude, and inviting them back.\n"
@@ -343,7 +340,11 @@ def analyze_and_generate_reply(
             f"Detected Language: {language}\n"
             f"Initial Topics: {', '.join(topics)}\n"
             f"Review Text: {review.review_text.strip()[:1200]}\n"
-            + ("Please use fresh, varied wording." if regenerate else "")
+            + (
+                f"Write a unique reply using fresh phrasing (variation #{variation_hint or review.id or 1}) so it does not sound identical to other replies."
+                if (regenerate or variation_hint > 0)
+                else ""
+            )
         )
 
         raw_llm = generate_chat_completion(
@@ -351,7 +352,7 @@ def analyze_and_generate_reply(
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_prompt},
             ],
-            temperature=0.68 if regenerate else 0.45,
+            temperature=0.72 if (regenerate or variation_hint > 0) else 0.5,
             max_tokens=420,
         )
         parsed = _parse_agent_json(raw_llm)
@@ -465,9 +466,10 @@ def process_reviews_batch(
     restaurant_id: int,
     *,
     owner_name: str = "Owner",
-    batch_size: int = 20,
+    batch_size: int = 10,
+    review_ids_filter: Optional[List[int]] = None,
 ) -> Dict[str, Any]:
-    """Reply to up to `batch_size` pending (non-replied, non-spam) reviews and save to DB."""
+    """Reply to up to `batch_size` pending (non-replied, non-spam) reviews across all pages."""
     all_reviews: List[Review] = (
         db.scalars(
             select(Review)
@@ -484,6 +486,9 @@ def process_reviews_batch(
             "total_reviews": 0,
             "processed_count": 0,
             "newly_processed": 0,
+            "succeeded_count": 0,
+            "failed_count": 0,
+            "failed_ids": [],
             "remaining": 0,
             "completed": True,
         }
@@ -494,26 +499,38 @@ def process_reviews_batch(
             select(ReviewReply.review_id).where(ReviewReply.review_id.in_(review_ids))
         ).all()
     )
-    spam_ids = set(
-        db.scalars(
-            select(ReviewAiState.review_id).where(
-                ReviewAiState.review_id.in_(review_ids),
-                ReviewAiState.classification == "Spam",
-            )
-        ).all()
-    )
+    spam_rows = db.scalars(
+        select(ReviewAiState).where(
+            ReviewAiState.review_id.in_(review_ids),
+            ReviewAiState.classification == "Spam",
+        )
+    ).all()
+    by_id = {r.id: r for r in all_reviews}
+    spam_ids = {
+        st.review_id
+        for st in spam_rows
+        if st.review_id in by_id and is_heuristic_spam(by_id[st.review_id])
+    }
     done_ids = replied_ids | spam_ids
-    pending = [r for r in all_reviews if r.id not in done_ids]
+
+    if review_ids_filter:
+        target_set = set(review_ids_filter)
+        pending = [r for r in all_reviews if r.id in target_set and r.id not in done_ids]
+    else:
+        pending = [r for r in all_reviews if r.id not in done_ids]
+
     if not pending:
         return {
             "total_reviews": total_reviews,
             "processed_count": len(done_ids),
             "newly_processed": 0,
+            "succeeded_count": 0,
+            "failed_count": 0,
+            "failed_ids": [],
             "remaining": 0,
             "completed": True,
         }
 
-    # Lookup reviewer names if stored in customer_feedback
     feedback_rows = db.execute(
         select(CustomerFeedback.review_id, CustomerFeedback.customer_name).where(
             CustomerFeedback.review_id.in_([r.id for r in pending])
@@ -521,46 +538,60 @@ def process_reviews_batch(
     ).all()
     reviewer_names = {rid: cname for rid, cname in feedback_rows if rid and cname}
 
-    # Detect copy-pasted / repeated review texts across the restaurant
-    norm_counts = Counter(
-        normalize_for_duplicate_check(r.review_text)
-        for r in all_reviews
-        if len(normalize_for_duplicate_check(r.review_text)) >= 12
-    )
-    duplicate_texts = {txt for txt, cnt in norm_counts.items() if cnt >= 2}
+    norm_counts = Counter(normalize_for_duplicate_check(r.review_text) for r in all_reviews)
+    duplicate_texts = {txt for txt, cnt in norm_counts.items() if txt and cnt >= 2}
 
     now = datetime.now(timezone.utc)
     chunk = pending[: max(1, min(50, int(batch_size)))]
-    for rev in chunk:
-        res = analyze_and_generate_reply(
-            rev,
-            regenerate=False,
-            duplicate_texts=duplicate_texts,
-            use_llm=True,
-            reviewer_name=reviewer_names.get(rev.id),
-        )
-        state = upsert_review_ai_state(db, rev, res, commit=False)
-        if not res["is_spam"] and res["reply"].strip():
-            db.add(
-                ReviewReply(
-                    review_id=rev.id,
-                    restaurant_id=rev.restaurant_id,
-                    owner_name=owner_name or "Owner",
-                    reply_text=res["reply"].strip(),
-                    offer_id=None,
-                    replied_at=now,
-                    updated_at=now,
+    succeeded_count = 0
+    failed_ids: List[int] = []
+
+    for idx, rev in enumerate(chunk):
+        norm_txt = normalize_for_duplicate_check(rev.review_text)
+        var_hint = (rev.id or idx + 1) if norm_txt in duplicate_texts else 0
+        ok = False
+        for attempt in range(2):
+            try:
+                res = analyze_and_generate_reply(
+                    rev,
+                    regenerate=(attempt > 0 or var_hint > 0),
+                    use_llm=True,
+                    reviewer_name=reviewer_names.get(rev.id),
+                    variation_hint=var_hint + attempt,
                 )
-            )
-            state.is_posted = True
+                state = upsert_review_ai_state(db, rev, res, commit=False)
+                if not res["is_spam"] and res["reply"].strip():
+                    db.add(
+                        ReviewReply(
+                            review_id=rev.id,
+                            restaurant_id=rev.restaurant_id,
+                            owner_name=owner_name or "Owner",
+                            reply_text=res["reply"].strip(),
+                            offer_id=None,
+                            replied_at=now,
+                            updated_at=now,
+                        )
+                    )
+                    state.is_posted = True
+                ok = True
+                break
+            except Exception:
+                continue
+        if ok:
+            succeeded_count += 1
+        else:
+            failed_ids.append(rev.id)
 
     db.commit()
-    processed_count = len(done_ids) + len(chunk)
+    processed_count = len(done_ids) + succeeded_count
     remaining = max(0, len(pending) - len(chunk))
     return {
         "total_reviews": total_reviews,
         "processed_count": processed_count,
-        "newly_processed": len(chunk),
+        "newly_processed": succeeded_count,
+        "succeeded_count": succeeded_count,
+        "failed_count": len(failed_ids),
+        "failed_ids": failed_ids,
         "remaining": remaining,
         "completed": remaining == 0,
     }

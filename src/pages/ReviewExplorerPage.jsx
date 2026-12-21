@@ -257,31 +257,66 @@ export function ReviewExplorerPage({
     }
   };
 
-  const handleGenerateAllReplies = async () => {
+  const handleGenerateAllReplies = async (retryIds = null) => {
     if (!restaurantId || batchRunning) return;
+    const isRetry = Array.isArray(retryIds) && retryIds.length > 0;
     setBatchRunning(true);
-    setBatchProgress({ processed: 0, total: apiCounts.All || apiTotal || 0 });
+    setBatchProgress({
+      processed: 0,
+      total: isRetry ? retryIds.length : (apiCounts.All || apiTotal || 0),
+      failedIds: [],
+      done: false,
+    });
+    let cumulative = 0;
+    let initialTotal = isRetry ? retryIds.length : null;
+    const allFailedIds = [];
     try {
       let done = false;
-      let cumulative = 0;
-      let initialTotal = null;
+      let targetIds = isRetry ? [...retryIds] : null;
       while (!done) {
-        const res = await generateAiRepliesBatchApi(restaurantId, 20);
+        let res = null;
+        let lastErr = null;
+        for (let attempt = 0; attempt < 2; attempt += 1) {
+          try {
+            res = await generateAiRepliesBatchApi(restaurantId, 10, targetIds);
+            lastErr = null;
+            break;
+          } catch (err) {
+            lastErr = err;
+          }
+        }
+        if (lastErr || !res) {
+          break;
+        }
         const newly = res?.newly_processed ?? 0;
         const rem = res?.remaining ?? 0;
+        const batchFailed = Array.isArray(res?.failed_ids) ? res.failed_ids : [];
+        if (batchFailed.length > 0) {
+          allFailedIds.push(...batchFailed);
+        }
         if (initialTotal === null) {
-          initialTotal = newly + rem;
+          initialTotal = newly + batchFailed.length + rem;
         }
         cumulative += newly;
         setBatchProgress({
           processed: cumulative,
           total: initialTotal,
+          failedIds: [...allFailedIds],
+          done: false,
         });
         done = Boolean(res?.completed);
-        if (!done && newly === 0) break;
+        if (!done && newly === 0 && batchFailed.length === 0) break;
+        if (isRetry && targetIds) {
+          targetIds = targetIds.slice(10);
+          if (targetIds.length === 0) done = true;
+        }
       }
-      await loadFromApi();
-    } catch {
+      setBatchProgress((prev) => ({
+        processed: cumulative,
+        total: initialTotal ?? prev?.total ?? cumulative,
+        failedIds: allFailedIds,
+        done: true,
+      }));
       await loadFromApi();
     } finally {
       setBatchRunning(false);
@@ -555,26 +590,45 @@ export function ReviewExplorerPage({
   return (
     <div className="flex flex-col gap-5 pb-[90px]">
       {/* Needs Reply Banner + Top Actions */}
-      {batchRunning && batchProgress && (
+      {batchProgress && (batchRunning || batchProgress.failedIds?.length > 0 || batchProgress.done) && (
         <div className="ri-card p-3.5 flex flex-col gap-2">
-          <div className="flex items-center justify-between text-xs font-label text-[var(--text-primary)]">
-            <span>Replying to pending reviews...</span>
-            <span className="font-mono text-[var(--accent-primary)]">
-              Replied {batchProgress.processed} of {batchProgress.total}
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-label text-[var(--text-primary)]">
+            <span>
+              {batchRunning
+                ? 'Replying to pending reviews...'
+                : batchProgress.failedIds?.length > 0
+                  ? `Replied ${batchProgress.processed} of ${batchProgress.total}, ${batchProgress.failedIds.length} failed`
+                  : `Replied ${batchProgress.processed} of ${batchProgress.total}`}
             </span>
+            <div className="flex items-center gap-3">
+              <span className="font-mono text-[var(--accent-primary)]">
+                Replied {batchProgress.processed} of {batchProgress.total}
+              </span>
+              {!batchRunning && batchProgress.failedIds?.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => handleGenerateAllReplies(batchProgress.failedIds)}
+                  className="px-2.5 py-1 rounded-lg bg-[var(--accent-primary)] text-white font-semibold hover:opacity-90"
+                >
+                  Retry
+                </button>
+              )}
+            </div>
           </div>
-          <div className="w-full h-2 rounded-full bg-[var(--chart-track)] overflow-hidden">
-            <div
-              className="h-full bg-[var(--accent-primary)] transition-all duration-300"
-              style={{
-                width: `${
-                  batchProgress.total > 0
-                    ? Math.min(100, Math.round((batchProgress.processed / batchProgress.total) * 100))
-                    : 0
-                }%`,
-              }}
-            />
-          </div>
+          {batchRunning && (
+            <div className="w-full h-2 rounded-full bg-[var(--chart-track)] overflow-hidden">
+              <div
+                className="h-full bg-[var(--accent-primary)] transition-all duration-300"
+                style={{
+                  width: `${
+                    batchProgress.total > 0
+                      ? Math.min(100, Math.round((batchProgress.processed / batchProgress.total) * 100))
+                      : 0
+                  }%`,
+                }}
+              />
+            </div>
+          )}
         </div>
       )}
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -615,7 +669,7 @@ export function ReviewExplorerPage({
             variant="secondary"
             size="sm"
             icon="auto_awesome"
-            onClick={handleGenerateAllReplies}
+            onClick={() => handleGenerateAllReplies()}
             disabled={!restaurantId || apiTotal === 0 || batchRunning}
           >
             {batchRunning

@@ -947,12 +947,16 @@ export async function generateAiReviewReplyApi(reviewId, { regenerate = false } 
   });
 }
 
-export async function generateAiRepliesBatchApi(restaurantId, batchSize = 20) {
+export async function generateAiRepliesBatchApi(restaurantId, batchSize = 10, reviewIds = null) {
+  const body = {
+    restaurant_id: Number(restaurantId),
+    batch_size: Number(batchSize),
+  };
+  if (Array.isArray(reviewIds) && reviewIds.length > 0) {
+    body.review_ids = reviewIds.map((id) => Number(id));
+  }
   return request('/api/reviews/ai-batch', {
     method: 'POST',
-    body: JSON.stringify({
-      restaurant_id: Number(restaurantId),
-      batch_size: Number(batchSize),
-    }),
+    body: JSON.stringify(body),
   });
 }
