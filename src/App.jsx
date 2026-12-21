@@ -655,7 +655,7 @@ export default function App() {
   };
 
   return (
-    <div className="relative min-h-screen bg-[var(--bg-page)] text-[var(--text-primary)] flex">
+    <div className="relative min-h-screen text-[var(--text-primary)] flex">
       <ReviewsToInsightsBg intensity={activeView === 'dashboard' ? 'light' : 'faint'} />
       {/* Desktop Left Sidebar */}
       <aside className="ri-sidebar relative z-10 hidden lg:flex lg:flex-col lg:w-64 lg:shrink-0 lg:sticky lg:top-3 lg:my-3 lg:ml-3 lg:h-[calc(100vh-1.5rem)] lg:rounded-2xl bg-[var(--sidebar)] border-r border-[var(--border-subtle)] overflow-hidden">

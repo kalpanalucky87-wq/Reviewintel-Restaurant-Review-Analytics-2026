@@ -51,9 +51,26 @@ export function ReviewsToInsightsBg({ intensity = 'full' }) {
       className="pointer-events-none fixed inset-0 overflow-hidden select-none transition-colors duration-300"
       style={{
         zIndex: -1,
-        background: 'radial-gradient(circle at 20% 15%, var(--glow-1), transparent 55%), var(--bg)',
+        backgroundColor: 'var(--bg)',
       }}
     >
+      {/* Full-screen fixed restaurant background image */}
+      <div
+        className="ri-restaurant-bg-photo absolute inset-0"
+        style={{
+          backgroundImage: "url('/images/restaurant-interior.jpg')",
+          backgroundSize: 'cover',
+          backgroundPosition: 'center',
+          backgroundRepeat: 'no-repeat',
+          backgroundAttachment: 'fixed',
+          filter: 'blur(2px)',
+          transform: 'scale(1.03)',
+        }}
+      />
+
+      {/* Theme-aware overlay (dark purple in dark mode, frosted light in arctic-glass) */}
+      <div className="ri-restaurant-bg-overlay absolute inset-0" />
+
       {/* 3 slow-drifting blurred theme glow blobs */}
       <div className={`absolute inset-0 ${blobOpacityClass}`}>
         <div
